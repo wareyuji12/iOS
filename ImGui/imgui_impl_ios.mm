@@ -1,4 +1,6 @@
+#define IMGUI_DEFINE_MATH_OPERATORS
 #import "imgui_impl_ios.h"
+#import "imgui_internal.h"
 #import <QuartzCore/QuartzCore.h>
 
 static CFTimeInterval g_lastTime = 0;
