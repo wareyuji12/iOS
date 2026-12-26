@@ -143,11 +143,42 @@
     self.vc = vc;
     self.view = mv;
 
+    // FAILPROOF: Add a pure UIKit UILabel. If it shows, window works.
+    // Doesn't depend on Metal/ImGui at all.
+    UILabel *tag = [[UILabel alloc] initWithFrame:CGRectMake(20, 60, 400, 80)];
+    tag.text = @"KovaHax ACTIVE";
+    tag.textColor = [UIColor whiteColor];
+    tag.backgroundColor = [UIColor colorWithRed:0.71 green:0.07 blue:0.15 alpha:0.95];
+    tag.font = [UIFont boldSystemFontOfSize:28];
+    tag.textAlignment = NSTextAlignmentCenter;
+    tag.layer.cornerRadius = 12;
+    tag.layer.masksToBounds = YES;
+    tag.tag = 7777;
+    [vc.view addSubview:tag];
+
+    // Second corner tag that stays always visible
+    UILabel *corner = [[UILabel alloc] initWithFrame:CGRectMake(20, bounds.size.height - 60, 300, 40)];
+    corner.text = @"KovaHax v3 running";
+    corner.textColor = [UIColor whiteColor];
+    corner.backgroundColor = [UIColor colorWithRed:0.0 green:0.0 blue:0.0 alpha:0.6];
+    corner.font = [UIFont systemFontOfSize:14];
+    corner.textAlignment = NSTextAlignmentCenter;
+    corner.layer.cornerRadius = 6;
+    corner.layer.masksToBounds = YES;
+    [vc.view addSubview:corner];
+
     [w makeKeyAndVisible];
     mv.ready = YES;
     mv.paused = NO;
     self.visible = YES;
     self.booted = YES;
+
+    // Fade big tag after 3 seconds, keep corner
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [UIView animateWithDuration:0.8 animations:^{ tag.alpha = 0.0; }
+                         completion:^(BOOL done){ [tag removeFromSuperview]; }];
+    });
 
     // 3-finger tap toggles
     UITapGestureRecognizer *tg = [[UITapGestureRecognizer alloc]
