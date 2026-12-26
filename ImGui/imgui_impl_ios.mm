@@ -6,7 +6,6 @@ static CFTimeInterval g_lastTime = 0;
 static __weak UIView* g_view = nil;
 static ImVec2 g_touchPos = ImVec2(-FLT_MAX, -FLT_MAX);
 static bool g_touchDown = false;
-static bool g_wasDown = false;
 
 @interface KovaTouchCatcher : UIView
 @property (nonatomic, assign) CGFloat screenScale;
