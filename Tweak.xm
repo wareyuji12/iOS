@@ -13,22 +13,37 @@
 #import "Bypass.h"
 #import "UI/KovaOverlay.h"
 
+// DIAGNOSTIC MODE: 1 = skip all anogs patches (UI-only), 0 = full bypass
+#ifndef KOVA_SAFE_MODE
+#define KOVA_SAFE_MODE 1
+#endif
+
 static dispatch_once_t sPatchOnce;
 static dispatch_once_t sUiOnce;
 
 static void KovaApplyPatches(void) {
+#if KOVA_SAFE_MODE
+    dispatch_once(&sPatchOnce, ^{
+        NSLog(@"[KovaHax] SAFE MODE: patches skipped (UI-only diagnostic build)");
+    });
+#else
     dispatch_once(&sPatchOnce, ^{
         void *h = dlopen("@executable_path/Frameworks/anogs.framework/anogs",
                          RTLD_NOW | RTLD_NOLOAD);
         if (!h) {
             NSLog(@"[KovaHax] anogs not mapped yet, will retry");
-            sPatchOnce = 0;  // allow retry
+            sPatchOnce = 0;
             return;
         }
         NSLog(@"[KovaHax] anogs mapped at %p, applying 14 patches...", h);
-        InitializeProtection();
-        NSLog(@"[KovaHax] Patches applied.");
+        @try {
+            InitializeProtection();
+            NSLog(@"[KovaHax] Patches applied.");
+        } @catch (NSException *e) {
+            NSLog(@"[KovaHax] Patch exception: %@", e);
+        }
     });
+#endif
 }
 
 static void KovaBringUpUI(void) {
