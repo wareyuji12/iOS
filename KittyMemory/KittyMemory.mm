@@ -1,6 +1,7 @@
 #include "KittyMemory.h"
 #include <cstring>
 #include <cstdio>
+#include <unistd.h>
 #include <sys/mman.h>
 #include <mach/vm_map.h>
 
