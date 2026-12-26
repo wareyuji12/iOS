@@ -5,13 +5,13 @@
 #import "VideoReferenceUI.h"
 #import "NTIUiBridge_iOS.h"
 
-@interface KovaOverlayViewController : UIViewController
+@interface KovaOverlayViewController : UIViewController <MTKViewDelegate>
 @property (nonatomic, strong) MTKView *metalView;
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, strong) id<MTLCommandQueue> queue;
 @end
 
-@interface KovaOverlay () <MTKViewDelegate, UIGestureRecognizerDelegate>
+@interface KovaOverlay () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @property (nonatomic, strong) KovaOverlayViewController *vc;
 @end
@@ -101,13 +101,13 @@
 - (void)drawInMTKView:(MTKView *)view {
     if (![KovaOverlay shared].visible) return;
 
-    id<MTLRenderPassDescriptor> rpd = (id<MTLRenderPassDescriptor>)view.currentRenderPassDescriptor;
+    MTLRenderPassDescriptor *rpd = view.currentRenderPassDescriptor;
     if (!rpd) return;
 
     id<MTLCommandBuffer> cb = [self.queue commandBuffer];
-    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor*)rpd];
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
 
-    ImGui_ImplMetal_NewFrame((MTLRenderPassDescriptor*)rpd);
+    ImGui_ImplMetal_NewFrame(rpd);
     ImGui_ImplIOS_NewFrame();
     ImGui::NewFrame();
 

@@ -76,8 +76,8 @@ struct State {
 inline State state;
 inline ImFont* body = nullptr;
 inline ImFont* icons = nullptr;
-inline ImTextureID logo = nullptr;
-inline ImTextureID bgArt = nullptr;
+inline ImTextureID logo = 0;
+inline ImTextureID bgArt = 0;
 
 namespace Pal {
     constexpr ImU32 PitchBlack    = IM_COL32(8, 8, 8, 255);
