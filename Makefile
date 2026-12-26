@@ -6,7 +6,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = KovaHax
 
-KovaHax_FILES = Tweak.x \
+KovaHax_FILES = Tweak.xm \
 	KittyMemory/KittyMemory.mm \
 	KittyMemory/MemoryPatch.mm \
 	KittyMemory/KittyUtils.mm \
