@@ -9,6 +9,9 @@ on:
         description: 'Optional URL to decrypted codm IPA. Leave empty to skip inject.'
         required: false
 
+env:
+  THEOS: /opt/theos
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,52 +19,44 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Theos (Linux)
+      - name: Install build deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl git make perl rsync zip unzip bzip2 xz-utils
-          export THEOS=$HOME/theos
-          git clone --recursive https://github.com/theos/theos.git $THEOS
-          echo "THEOS=$THEOS" >> $GITHUB_ENV
-          echo "$THEOS/bin" >> $GITHUB_PATH
+          sudo apt-get install -y curl git make perl rsync zip unzip bzip2 xz-utils fakeroot libtinfo5 libplist-utils
 
-      - name: Install iOS SDKs
+      - name: Install Theos + Linux toolchain
         run: |
+          # Clone theos
+          sudo git clone --recursive https://github.com/theos/theos.git $THEOS
+          sudo chown -R $USER:$USER $THEOS
+          # SDKs (theos community sdks)
           cd $THEOS/sdks
-          curl -L -o sdks.tar.gz https://github.com/theos/sdks/archive/master.tar.gz
-          tar -xf sdks.tar.gz --strip-components=1
-          rm sdks.tar.gz
-          ls -la
-
-      - name: Install Linux iOS toolchain
-        run: |
-          curl -L -o /tmp/tc.tar.lzma https://github.com/kabiroberai/swift-toolchain-linux/releases/download/v2.5.0/swift-5.5-ubuntu20.04.tar.lzma
-          # Fallback to a cctools build if above fails
-          if [ ! -s /tmp/tc.tar.lzma ] || [ $(wc -c < /tmp/tc.tar.lzma) -lt 10000 ]; then
-            echo "Using cctools-port"
-            git clone --depth 1 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools
-            cd /tmp/cctools/cctools
-            ./configure --target=aarch64-apple-darwin --prefix=/opt/ios
-            make -j$(nproc) install
-            sudo cp -r /opt/ios/bin/* /usr/local/bin/
-          fi
+          curl -L https://github.com/theos/sdks/archive/master.tar.gz | tar -xz --strip-components=1
+          # Linux iOS toolchain (prebuilt, known-good)
+          cd /tmp
+          curl -L -o toolchain.tar.xz https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain.tar.xz
+          sudo mkdir -p $THEOS/toolchain
+          sudo tar -xf toolchain.tar.xz -C $THEOS/toolchain --strip-components=1
+          # Make bin available
+          ls $THEOS/toolchain/linux/iphone/bin/ || ls $THEOS/toolchain/
+          echo "$THEOS/toolchain/linux/iphone/bin" >> $GITHUB_PATH
+          echo "$THEOS/bin" >> $GITHUB_PATH
 
       - name: Fetch ImGui sources
         run: |
           mkdir -p ImGui
           cd ImGui
-          IMGUI_VER="v1.91.5"
+          IMGUI_VER=v1.91.5
           for f in imgui.h imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp imgui_internal.h imstb_rectpack.h imstb_textedit.h imstb_truetype.h imconfig.h; do
-            curl -sL "https://raw.githubusercontent.com/ocornut/imgui/$IMGUI_VER/$f" -o "$f"
+            curl -sSL "https://raw.githubusercontent.com/ocornut/imgui/$IMGUI_VER/$f" -o "$f"
           done
-          curl -sL "https://raw.githubusercontent.com/ocornut/imgui/$IMGUI_VER/backends/imgui_impl_metal.h" -o imgui_impl_metal.h
-          curl -sL "https://raw.githubusercontent.com/ocornut/imgui/$IMGUI_VER/backends/imgui_impl_metal.mm" -o imgui_impl_metal.mm
+          curl -sSL "https://raw.githubusercontent.com/ocornut/imgui/$IMGUI_VER/backends/imgui_impl_metal.h" -o imgui_impl_metal.h
+          curl -sSL "https://raw.githubusercontent.com/ocornut/imgui/$IMGUI_VER/backends/imgui_impl_metal.mm" -o imgui_impl_metal.mm
 
       - name: Build tweak
         run: |
-          export THEOS=$HOME/theos
           make clean || true
-          make package FINALPACKAGE=1 2>&1 | tee build.log || (echo "::warning::Build failed, see build.log" && exit 1)
+          make package FINALPACKAGE=1 2>&1 | tee build.log
 
       - name: Upload artifacts
         if: always()
