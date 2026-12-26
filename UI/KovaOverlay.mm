@@ -1,19 +1,38 @@
 #import "KovaOverlay.h"
+#import <MetalKit/MetalKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import "../ImGui/imgui.h"
 #import "../ImGui/imgui_impl_metal.h"
 #import "../ImGui/imgui_impl_ios.h"
 #import "VideoReferenceUI.h"
 #import "NTIUiBridge_iOS.h"
 
-@interface KovaOverlayViewController : UIViewController <MTKViewDelegate>
-@property (nonatomic, strong) MTKView *metalView;
-@property (nonatomic, strong) id<MTLDevice> device;
+// Pass-through window: touches outside the menu bounds fall through to the game.
+@interface KovaWindow : UIWindow
+@property (nonatomic, assign) CGRect menuBounds;
+@property (nonatomic, assign) BOOL menuActive;
+@end
+
+@implementation KovaWindow
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (!self.menuActive) return nil;
+    if (CGRectContainsPoint(self.menuBounds, point)) {
+        return [super hitTest:point withEvent:event];
+    }
+    return nil;
+}
+@end
+
+@interface KovaMetalView : MTKView <MTKViewDelegate>
 @property (nonatomic, strong) id<MTLCommandQueue> queue;
 @end
 
 @interface KovaOverlay () <UIGestureRecognizerDelegate>
-@property (nonatomic, strong) UIWindow *window;
-@property (nonatomic, strong) KovaOverlayViewController *vc;
+@property (nonatomic, strong) KovaWindow *window;
+@property (nonatomic, strong) UIViewController *vc;
+@property (nonatomic, strong) KovaMetalView *view;
+@property (nonatomic, assign) BOOL booted;
+@property (nonatomic, assign) BOOL visible;
 @end
 
 @implementation KovaOverlay
@@ -25,18 +44,52 @@
     return s;
 }
 
-- (void)attachToKeyWindow {
-    if (self.window) return;
-    UIScreen *screen = [UIScreen mainScreen];
+- (void)boot {
+    if (self.booted) return;
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self boot]; });
+        return;
+    }
 
-    self.window = [[UIWindow alloc] initWithFrame:screen.bounds];
-    self.window.windowLevel = UIWindowLevelAlert + 10;
-    self.window.backgroundColor = [UIColor clearColor];
-    self.window.hidden = NO;
-    self.window.userInteractionEnabled = YES;
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (!device) {
+        NSLog(@"[KovaHax] Metal unavailable, cannot render menu");
+        return;
+    }
 
-    self.vc = [KovaOverlayViewController new];
-    self.window.rootViewController = self.vc;
+    CGRect bounds = [UIScreen mainScreen].bounds;
+
+    // Window on top of everything
+    KovaWindow *w = [[KovaWindow alloc] initWithFrame:bounds];
+    w.windowLevel = UIWindowLevelAlert + 10;
+    w.backgroundColor = [UIColor clearColor];
+    w.opaque = NO;
+    w.menuActive = YES;
+    w.menuBounds = bounds;  // whole screen while menu shows; real bounds set per-frame
+
+    // Host VC
+    UIViewController *vc = [UIViewController new];
+    vc.view.backgroundColor = [UIColor clearColor];
+    w.rootViewController = vc;
+
+    // Metal view fills the window; transparent so game shows through
+    KovaMetalView *mv = [[KovaMetalView alloc] initWithFrame:bounds device:device];
+    mv.queue = [device newCommandQueue];
+    mv.delegate = mv;
+    mv.clearColor = MTLClearColorMake(0, 0, 0, 0);
+    mv.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
+    mv.framebufferOnly = NO;
+    mv.opaque = NO;
+    mv.backgroundColor = [UIColor clearColor];
+    mv.layer.opaque = NO;
+    mv.preferredFramesPerSecond = 60;
+    mv.enableSetNeedsDisplay = NO;
+    mv.paused = NO;
+    [vc.view addSubview:mv];
+
+    self.window = w;
+    self.vc = vc;
+    self.view = mv;
 
     // ImGui setup
     IMGUI_CHECKVERSION();
@@ -44,65 +97,65 @@
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = NULL;
     io.LogFilename = NULL;
-    io.DisplaySize = ImVec2(screen.bounds.size.width * screen.scale,
-                            screen.bounds.size.height * screen.scale);
-    io.DisplayFramebufferScale = ImVec2(screen.scale, screen.scale);
+    io.ConfigFlags |= ImGuiConfigFlags_IsTouchScreen;
+    const float scale = [UIScreen mainScreen].scale;
+    io.DisplayFramebufferScale = ImVec2(scale, scale);
+    io.DisplaySize = ImVec2(bounds.size.width * scale, bounds.size.height * scale);
 
     NTIUiBridge::InitFonts(io);
-    ImGui_ImplMetal_Init(self.vc.device);
-    ImGui_ImplIOS_Init(self.vc.view);
+    ImGui_ImplMetal_Init(device);
+    ImGui_ImplIOS_Init(mv);
 
-    [self.window makeKeyAndVisible];
+    [w makeKeyAndVisible];
     self.visible = YES;
+    self.booted = YES;
 
-    // 3-finger tap toggles overlay
+    // Toggle: 3-finger tap anywhere on window
     UITapGestureRecognizer *tg = [[UITapGestureRecognizer alloc]
         initWithTarget:self action:@selector(toggle)];
     tg.numberOfTouchesRequired = 3;
     tg.delegate = self;
-    [self.vc.view addGestureRecognizer:tg];
+    tg.cancelsTouchesInView = NO;
+    [mv addGestureRecognizer:tg];
+
+    NSLog(@"[KovaHax] Overlay booted. 3-finger tap toggles menu.");
 }
 
-- (void)show { self.visible = YES; self.window.hidden = NO; }
-- (void)hide { self.visible = NO;  self.window.hidden = YES; }
-- (void)toggle { if (self.visible) [self hide]; else [self show]; }
+- (void)show {
+    self.visible = YES;
+    if (self.window) {
+        self.window.menuActive = YES;
+        self.window.hidden = NO;
+    }
+}
 
-// Allow the game to still receive touches when the menu is hidden
+- (void)hide {
+    self.visible = NO;
+    if (self.window) self.window.menuActive = NO;
+    // Keep window alive (hidden logic driven by passthrough + draw skip)
+}
+
+- (void)toggle {
+    if (self.visible) [self hide]; else [self show];
+}
+
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other { return YES; }
 
 @end
 
-#pragma mark - KovaOverlayViewController
+#pragma mark - KovaMetalView
 
-@implementation KovaOverlayViewController
+@implementation KovaMetalView
 
-- (void)loadView {
-    self.device = MTLCreateSystemDefaultDevice();
-    self.queue = [self.device newCommandQueue];
-    self.metalView = [[MTKView alloc] initWithFrame:CGRectZero device:self.device];
-    self.metalView.delegate = (id<MTKViewDelegate>)self;
-    self.metalView.clearColor = MTLClearColorMake(0, 0, 0, 0);  // transparent
-    self.metalView.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
-    self.metalView.framebufferOnly = NO;
-    self.metalView.opaque = NO;
-    self.metalView.layer.opaque = NO;
-    self.metalView.backgroundColor = [UIColor clearColor];
-    self.metalView.preferredFramesPerSecond = 120;
-    self.view = self.metalView;
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.view.backgroundColor = [UIColor clearColor];
-}
-
-// MTKViewDelegate — drawn every frame
 - (void)drawInMTKView:(MTKView *)view {
-    if (![KovaOverlay shared].visible) return;
+    KovaOverlay *o = [KovaOverlay shared];
+    if (!o.visible) return;
 
     MTLRenderPassDescriptor *rpd = view.currentRenderPassDescriptor;
     if (!rpd) return;
+    id<CAMetalDrawable> drawable = view.currentDrawable;
+    if (!drawable) return;
 
     id<MTLCommandBuffer> cb = [self.queue commandBuffer];
     id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
@@ -110,14 +163,12 @@
     ImGui_ImplMetal_NewFrame(rpd);
     ImGui_ImplIOS_NewFrame();
     ImGui::NewFrame();
-
     NTIUiBridge::Render();
-
     ImGui::Render();
     ImGui_ImplMetal_RenderDrawData(ImGui::GetDrawData(), cb, enc);
 
     [enc endEncoding];
-    [cb presentDrawable:view.currentDrawable];
+    [cb presentDrawable:drawable];
     [cb commit];
 }
 

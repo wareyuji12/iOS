@@ -1,5 +1,9 @@
-// KovaHax CODM iOS tweak — anogs.framework patcher + UI overlay
-// Patches anogs when it maps, then raises the floating KovaHax menu.
+// KovaHax CODM iOS — anogs bypass + floating menu overlay
+// Hook timeline:
+//   dyld loads anogs.framework/anogs very early.
+//   Our ctor runs at load time (before UIApplicationMain for MobileSubstrate tweaks).
+//   We patch anogs on a delayed main-queue block so dlopen can resolve it.
+//   We boot the UI once UIApplication is up.
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -9,41 +13,56 @@
 #import "Bypass.h"
 #import "UI/KovaOverlay.h"
 
-static BOOL kova_patched = NO;
-static BOOL kova_ui_up = NO;
+static dispatch_once_t sPatchOnce;
+static dispatch_once_t sUiOnce;
 
 static void KovaApplyPatches(void) {
-    if (kova_patched) return;
-    void *h = dlopen("@executable_path/Frameworks/anogs.framework/anogs", RTLD_NOW | RTLD_NOLOAD);
-    if (!h) return;
-    InitializeProtection();
-    kova_patched = YES;
-    NSLog(@"[KovaHax] anogs patches applied");
+    dispatch_once(&sPatchOnce, ^{
+        void *h = dlopen("@executable_path/Frameworks/anogs.framework/anogs",
+                         RTLD_NOW | RTLD_NOLOAD);
+        if (!h) {
+            NSLog(@"[KovaHax] anogs not mapped yet, will retry");
+            sPatchOnce = 0;  // allow retry
+            return;
+        }
+        NSLog(@"[KovaHax] anogs mapped at %p, applying 14 patches...", h);
+        InitializeProtection();
+        NSLog(@"[KovaHax] Patches applied.");
+    });
 }
 
 static void KovaBringUpUI(void) {
-    if (kova_ui_up) return;
-    if (![UIApplication sharedApplication]) return;
-    [[KovaOverlay shared] attachToKeyWindow];
-    kova_ui_up = YES;
-    NSLog(@"[KovaHax] UI overlay attached. Three-finger tap to toggle.");
+    dispatch_once(&sUiOnce, ^{
+        if (![UIApplication sharedApplication]) {
+            sUiOnce = 0;
+            return;
+        }
+        [[KovaOverlay shared] boot];
+    });
+}
+
+static void KovaTick(void) {
+    KovaApplyPatches();
+    KovaBringUpUI();
 }
 
 %ctor {
     @autoreleasepool {
+        NSLog(@"[KovaHax] Tweak loaded. Scheduling init.");
+        // First attempt after 0.5s — gives dyld a chance to finish mapping anogs.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            KovaApplyPatches();
-            KovaBringUpUI();
-        });
-
+                       dispatch_get_main_queue(), ^{ KovaTick(); });
+        // And again after 2s for late-mapped cases.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ KovaTick(); });
+        // On app-ready and on foreground.
+        [[NSNotificationCenter defaultCenter]
+            addObserverForName:UIApplicationDidFinishLaunchingNotification
+                        object:nil queue:nil
+                    usingBlock:^(NSNotification *n) { KovaTick(); }];
         [[NSNotificationCenter defaultCenter]
             addObserverForName:UIApplicationDidBecomeActiveNotification
-                        object:nil
-                         queue:nil
-                    usingBlock:^(NSNotification *n) {
-                        KovaApplyPatches();
-                        KovaBringUpUI();
-                    }];
+                        object:nil queue:nil
+                    usingBlock:^(NSNotification *n) { KovaTick(); }];
     }
 }

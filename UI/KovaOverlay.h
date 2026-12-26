@@ -1,21 +1,14 @@
 #pragma once
-// KovaHax iOS overlay — floating UIWindow with Metal-backed ImGui renderer.
-// Lives above the game at UIWindowLevelAlert + 10. Toggled by 3-finger tap.
+// KovaHax floating menu overlay — UIWindow + Metal + ImGui.
+// One shared instance. Lives above the game. Pass-through touches outside menu bounds.
 
 #import <UIKit/UIKit.h>
-#import <MetalKit/MetalKit.h>
 
 @interface KovaOverlay : NSObject
-
 + (instancetype)shared;
-
+- (void)boot;         // one-shot: create window, renderer, menu
 - (void)show;
 - (void)hide;
 - (void)toggle;
-
-// Called once on tweak load — spins up the window and renderer.
-- (void)attachToKeyWindow;
-
-@property (nonatomic, assign) BOOL visible;
-
+@property (nonatomic, readonly) BOOL visible;
 @end
