@@ -1,0 +1,90 @@
+name: Build KovaHax iOS
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: 'URL to decrypted codm IPA (leave empty if uploading as artifact)'
+        required: false
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Theos
+        run: |
+          bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)" || true
+          echo "THEOS=$HOME/theos" >> $GITHUB_ENV
+          echo "$HOME/theos/bin" >> $GITHUB_PATH
+
+      - name: Install ImGui sources
+        run: |
+          # Pull headless ImGui sources + Metal backend
+          mkdir -p ImGui
+          cd ImGui
+          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imgui.h -o imgui.h
+          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imgui.cpp -o imgui.cpp
+          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imgui_draw.cpp -o imgui_draw.cpp
+          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imgui_tables.cpp -o imgui_tables.cpp
+          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imgui_widgets.cpp -o imgui_widgets.cpp
+          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imgui_internal.h -o imgui_internal.h
+          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imstb_rectpack.h -o imstb_rectpack.h
+          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imstb_textedit.h -o imstb_textedit.h
+          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imstb_truetype.h -o imstb_truetype.h
+          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imconfig.h -o imconfig.h
+          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/backends/imgui_impl_metal.h -o imgui_impl_metal.h
+          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/backends/imgui_impl_metal.mm -o imgui_impl_metal.mm
+
+      - name: Build tweak
+        run: |
+          export THEOS=$HOME/theos
+          make clean
+          make package FINALPACKAGE=1
+
+      - name: Fetch decrypted IPA
+        if: ${{ github.event.inputs.ipa_url != '' }}
+        run: |
+          mkdir -p ipa
+          curl -L "${{ github.event.inputs.ipa_url }}" -o ipa/codm.ipa
+
+      - name: Inject dylib into IPA
+        run: |
+          if [ ! -f ipa/codm.ipa ]; then
+            echo "::warning::No IPA provided. Skipping inject step. Deb still available."
+            exit 0
+          fi
+          # Install insert_dylib
+          if ! command -v insert_dylib &> /dev/null; then
+            git clone https://github.com/tyilo/insert_dylib /tmp/insert_dylib
+            (cd /tmp/insert_dylib && xcodebuild)
+            cp /tmp/insert_dylib/build/Release/insert_dylib /usr/local/bin/
+          fi
+          # Extract .deb
+          mkdir -p work
+          dpkg-deb -x packages/*.deb work/
+          # Find the dylib
+          DYLIB=$(find work -name "KovaHax.dylib" | head -1)
+          # Extract IPA
+          cd ipa
+          unzip -q codm.ipa -d app
+          APP=$(find app/Payload -name "*.app" -maxdepth 2 | head -1)
+          EXEC=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
+          cp "../$DYLIB" "$APP/KovaHax.dylib"
+          insert_dylib --strip-codesig --inplace "@executable_path/KovaHax.dylib" "$APP/$EXEC"
+          # Repack as IPA (unsigned - TrollStore accepts it)
+          cd app && zip -qr ../codm-kovahax.ipa Payload && cd ..
+          rm -rf app
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: KovaHax-build
+          path: |
+            packages/*.deb
+            ipa/codm-kovahax.ipa
+          if-no-files-found: warn
