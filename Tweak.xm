@@ -15,9 +15,6 @@
 #ifndef KOVA_SAFE_MODE
 #define KOVA_SAFE_MODE 1               // 1 = skip anogs patches
 #endif
-#ifndef KOVA_USE_REFERENCE_UI
-#define KOVA_USE_REFERENCE_UI 0        // 1 = VideoReferenceUI, 0 = SimpleMenu
-#endif
 
 static dispatch_once_t sPatchOnce;
 static dispatch_once_t sUiOnce;
@@ -36,7 +33,7 @@ static void KovaLoadProof(void) {
         NSLog(@"[KovaHax] dylib loaded");
         NSLog(@"[KovaHax] bundle   = %@", bid);
         NSLog(@"[KovaHax] version  = %@ (%@)", bv, bb);
-        NSLog(@"[KovaHax] SAFE_MODE= %d   USE_REFERENCE_UI= %d", KOVA_SAFE_MODE, KOVA_USE_REFERENCE_UI);
+        NSLog(@"[KovaHax] SAFE_MODE= %d", KOVA_SAFE_MODE);
         NSLog(@"[KovaHax] =========================================");
     });
 }

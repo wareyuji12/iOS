@@ -42,8 +42,8 @@ void Draw() {
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
     if (ImGui::Begin("KovaHax", &s_open, flags)) {
 
-        const char* tabs[] = { "ESP", "AIM", "MISC", "BYPASS" };
-        for (int i = 0; i < 4; ++i) {
+        const char* tabs[] = { "ESP", "AIM", "BYPASS" };
+        for (int i = 0; i < 3; ++i) {
             if (i > 0) ImGui::SameLine();
             bool active = (s_tab == i);
             if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.71f, 0.07f, 0.15f, 1.0f));
@@ -79,18 +79,7 @@ void Draw() {
                 ImGui::SliderFloat("Smooth",   &Hacks::state.aim, 0.f, 100.f, "%.0f %%");
                 break;
             }
-            case 2: { // MISC
-                ImGui::Checkbox("WallHack",            &Hacks::state.wallhack);
-                ImGui::Checkbox("No recoil",           &Hacks::state.recoil);
-                ImGui::Checkbox("No spread",           &Hacks::state.spread);
-                ImGui::Checkbox("Fast reload",         &Hacks::state.reload);
-                ImGui::Checkbox("No flash",            &Hacks::state.noFlash);
-                ImGui::Checkbox("Fast switch",         &Hacks::state.fastSwitch);
-                ImGui::Checkbox("Speedhack",           &Hacks::state.speedhack);
-                ImGui::Checkbox("Unli slide",          &Hacks::state.unliSlide);
-                break;
-            }
-            case 3: { // BYPASS + game-bridge status
+            case 2: { // BYPASS + game-bridge status
                 ImGui::TextUnformatted("Anti-cheat bypass");
                 ImGui::Separator();
 

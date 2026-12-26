@@ -15,15 +15,6 @@
 #import "../Game/ESP.h"
 #import "../Game/Aimbot.h"
 
-#ifndef KOVA_USE_REFERENCE_UI
-#define KOVA_USE_REFERENCE_UI 0
-#endif
-
-#if KOVA_USE_REFERENCE_UI
-  #import "VideoReferenceUI.h"
-  #import "NTIUiBridge_iOS.h"
-#endif
-
 // ---------------------------------------------------------------------------
 // KovaWindow: pass-through window. Touches outside menu bounds fall through
 // to the game. When menu is closed, every touch passes through except on
@@ -141,10 +132,6 @@
     io.FontGlobalScale = sscale;
 
     ImGui_ImplMetal_Init(device);
-
-#if KOVA_USE_REFERENCE_UI
-    NTIUiBridge::InitFonts(io);
-#endif
 
     NSLog(@"[KovaHax][UI] ImGui initialized (DisplaySize %.0fx%.0f px)",
           io.DisplaySize.x, io.DisplaySize.y);
@@ -318,11 +305,7 @@
     Aimbot::Tick(bg, io2.DisplaySize.x, io2.DisplaySize.y);
 
     if ([KovaOverlay shared].visible) {
-#if KOVA_USE_REFERENCE_UI
-        NTIUiBridge::Render();
-#else
         SimpleMenu::Draw();
-#endif
     }
 
     ImGui::Render();
