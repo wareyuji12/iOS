@@ -12,6 +12,7 @@ KovaHax_FILES = Tweak.xm \
 	KittyMemory/KittyMemory.mm \
 	KittyMemory/MemoryPatch.mm \
 	KittyMemory/KittyUtils.mm \
+	Hacks/Hacks.mm \
 	UI/KovaOverlay.mm \
 	ImGui/imgui.cpp \
 	ImGui/imgui_draw.cpp \

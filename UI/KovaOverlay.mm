@@ -7,24 +7,24 @@
 #import "VideoReferenceUI.h"
 #import "NTIUiBridge_iOS.h"
 
-// Pass-through window: touches outside the menu bounds fall through to the game.
+// Pass-through window: touches outside menu bounds fall through to the game.
 @interface KovaWindow : UIWindow
-@property (nonatomic, assign) CGRect menuBounds;
 @property (nonatomic, assign) BOOL menuActive;
 @end
-
 @implementation KovaWindow
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     if (!self.menuActive) return nil;
-    if (CGRectContainsPoint(self.menuBounds, point)) {
-        return [super hitTest:point withEvent:event];
-    }
-    return nil;
+    // Let ImGui decide — if the touch catcher hitTest says YES, take it; else passthrough
+    UIView *hit = [super hitTest:point withEvent:event];
+    if (hit == self || hit == self.rootViewController.view) return nil;
+    return hit;
 }
 @end
 
 @interface KovaMetalView : MTKView <MTKViewDelegate>
 @property (nonatomic, strong) id<MTLCommandQueue> queue;
+@property (nonatomic, assign) BOOL ready;
+@property (nonatomic, assign) int frameCount;
 @end
 
 @interface KovaOverlay () <UIGestureRecognizerDelegate>
@@ -44,22 +44,45 @@
     return s;
 }
 
+// Find a foreground-active UIWindowScene (iOS 13+ scene apps like CODM)
+- (UIWindowScene *)activeScene {
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+            if ([s isKindOfClass:[UIWindowScene class]] &&
+                s.activationState == UISceneActivationStateForegroundActive) {
+                return (UIWindowScene*)s;
+            }
+        }
+        // fallback: any foreground scene
+        for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+            if ([s isKindOfClass:[UIWindowScene class]]) return (UIWindowScene*)s;
+        }
+    }
+    return nil;
+}
+
 - (void)boot {
     if (self.booted) return;
     if (![NSThread isMainThread]) {
         dispatch_async(dispatch_get_main_queue(), ^{ [self boot]; });
         return;
     }
+    if (![UIApplication sharedApplication]) {
+        NSLog(@"[KovaHax] UIApplication not ready, retry later");
+        return;
+    }
 
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (!device) {
-        NSLog(@"[KovaHax] Metal unavailable, cannot render menu");
+        NSLog(@"[KovaHax] Metal unavailable");
         return;
     }
 
     CGRect bounds = [UIScreen mainScreen].bounds;
+    NSLog(@"[KovaHax] boot start — screen %gx%g scale %g",
+          bounds.size.width, bounds.size.height, [UIScreen mainScreen].scale);
 
-    // 1. ImGui FIRST — context must exist before any renderer touches it.
+    // 1. ImGui FIRST
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -73,19 +96,32 @@
     NTIUiBridge::InitFonts(io);
     ImGui_ImplMetal_Init(device);
 
-    // 2. Window + VC
-    KovaWindow *w = [[KovaWindow alloc] initWithFrame:bounds];
-    w.windowLevel = UIWindowLevelAlert + 10;
+    // 2. Window — attach to UIWindowScene when available
+    UIWindowScene *scene = [self activeScene];
+    KovaWindow *w;
+    if (scene) {
+        if (@available(iOS 13.0, *)) {
+            w = [[KovaWindow alloc] initWithWindowScene:scene];
+            w.frame = bounds;
+            NSLog(@"[KovaHax] Window attached to scene %@", scene);
+        }
+    }
+    if (!w) {
+        w = [[KovaWindow alloc] initWithFrame:bounds];
+        NSLog(@"[KovaHax] Window created frame-only (no scene)");
+    }
+    w.windowLevel = UIWindowLevelStatusBar + 100;
     w.backgroundColor = [UIColor clearColor];
     w.opaque = NO;
     w.menuActive = YES;
-    w.menuBounds = bounds;
+    w.userInteractionEnabled = YES;
 
     UIViewController *vc = [UIViewController new];
     vc.view.backgroundColor = [UIColor clearColor];
+    vc.view.opaque = NO;
     w.rootViewController = vc;
 
-    // 3. Metal view — create PAUSED to avoid any pre-init draw
+    // 3. Metal view — paused initially, resume after setup
     KovaMetalView *mv = [[KovaMetalView alloc] initWithFrame:bounds device:device];
     mv.queue = [device newCommandQueue];
     mv.clearColor = MTLClearColorMake(0, 0, 0, 0);
@@ -96,24 +132,24 @@
     mv.layer.opaque = NO;
     mv.preferredFramesPerSecond = 60;
     mv.enableSetNeedsDisplay = NO;
-    mv.paused = YES;  // hold draws
+    mv.paused = YES;
     mv.delegate = mv;
+    mv.ready = NO;
     [vc.view addSubview:mv];
 
-    // 4. iOS touch backend needs the view
     ImGui_ImplIOS_Init(mv);
 
     self.window = w;
     self.vc = vc;
     self.view = mv;
 
-    // 5. Now show window and start drawing
     [w makeKeyAndVisible];
+    mv.ready = YES;
     mv.paused = NO;
     self.visible = YES;
     self.booted = YES;
 
-    // Toggle: 3-finger tap anywhere on window
+    // 3-finger tap toggles
     UITapGestureRecognizer *tg = [[UITapGestureRecognizer alloc]
         initWithTarget:self action:@selector(toggle)];
     tg.numberOfTouchesRequired = 3;
@@ -121,7 +157,7 @@
     tg.cancelsTouchesInView = NO;
     [mv addGestureRecognizer:tg];
 
-    NSLog(@"[KovaHax] Overlay booted. 3-finger tap toggles menu.");
+    NSLog(@"[KovaHax] Booted. Window level %f. 3-finger tap toggles.", w.windowLevel);
 }
 
 - (void)show {
@@ -131,17 +167,11 @@
         self.window.hidden = NO;
     }
 }
-
 - (void)hide {
     self.visible = NO;
     if (self.window) self.window.menuActive = NO;
-    // Keep window alive (hidden logic driven by passthrough + draw skip)
 }
-
-- (void)toggle {
-    if (self.visible) [self hide]; else [self show];
-}
-
+- (void)toggle { if (self.visible) [self hide]; else [self show]; }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other { return YES; }
 
@@ -152,8 +182,10 @@
 @implementation KovaMetalView
 
 - (void)drawInMTKView:(MTKView *)view {
+    if (!self.ready) return;
     KovaOverlay *o = [KovaOverlay shared];
     if (!o.visible) return;
+    if (!ImGui::GetCurrentContext()) return;  // safety
 
     MTLRenderPassDescriptor *rpd = view.currentRenderPassDescriptor;
     if (!rpd) return;
@@ -166,7 +198,23 @@
     ImGui_ImplMetal_NewFrame(rpd);
     ImGui_ImplIOS_NewFrame();
     ImGui::NewFrame();
+
+    // DEBUG: first few frames, draw a visible marker so we see something even if the main
+    // UI has a problem. Removes itself after first second.
+    self.frameCount++;
+    if (self.frameCount < 60) {
+        ImDrawList *dl = ImGui::GetForegroundDrawList();
+        ImGuiIO &io = ImGui::GetIO();
+        float cx = io.DisplaySize.x * 0.5f;
+        float cy = io.DisplaySize.y * 0.5f;
+        dl->AddRectFilled(ImVec2(cx - 200, cy - 60), ImVec2(cx + 200, cy + 60),
+                          IM_COL32(181, 18, 39, 220), 8.0f);
+        dl->AddText(ImVec2(cx - 90, cy - 10), IM_COL32(255, 255, 255, 255),
+                    "KovaHax LOADED");
+    }
+
     NTIUiBridge::Render();
+
     ImGui::Render();
     ImGui_ImplMetal_RenderDrawData(ImGui::GetDrawData(), cb, enc);
 
@@ -176,6 +224,7 @@
 }
 
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {
+    if (!ImGui::GetCurrentContext()) return;
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(size.width, size.height);
 }
