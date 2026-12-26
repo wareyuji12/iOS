@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include <sys/mman.h>
 #include <mach/vm_map.h>
+#include <libkern/OSCacheControl.h>
 
 namespace KittyMemory {
 
@@ -52,7 +53,7 @@ bool memWrite(void* dest, const void* src, size_t size) {
         if (kr != KERN_SUCCESS) return false;
     }
     memcpy(dest, src, size);
-    __builtin___clear_cache((char*)dest, (char*)dest + size);
+    sys_icache_invalidate(dest, size);
     setAddressProtection(dest, size, PROT_READ | PROT_EXEC);
     return true;
 }
