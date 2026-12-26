@@ -5,6 +5,8 @@ INSTALL_TARGET_PROCESSES = codm
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = KovaHax
+KovaHax_INSTALL_PATH = /
+KovaHax_LDFLAGS = -Wl,-install_name,@executable_path/KovaHax.dylib
 
 KovaHax_FILES = Tweak.xm \
 	KittyMemory/KittyMemory.mm \
