@@ -33,13 +33,14 @@ jobs:
           # SDKs (theos community sdks)
           cd $THEOS/sdks
           curl -L https://github.com/theos/sdks/archive/master.tar.gz | tar -xz --strip-components=1
-          # Linux iOS toolchain (prebuilt, known-good)
+          # Linux iOS toolchain (prebuilt, L1ghtmann)
           cd /tmp
-          curl -L -o toolchain.tar.xz https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain.tar.xz
-          sudo mkdir -p $THEOS/toolchain
-          sudo tar -xf toolchain.tar.xz -C $THEOS/toolchain --strip-components=1
-          # Make bin available
-          ls $THEOS/toolchain/linux/iphone/bin/ || ls $THEOS/toolchain/
+          curl -L -o toolchain.tar.xz https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz
+          sudo mkdir -p $THEOS/toolchain/linux/iphone
+          sudo tar -xf toolchain.tar.xz -C $THEOS/toolchain/linux/iphone --strip-components=1
+          # Report what we got
+          find $THEOS/toolchain -maxdepth 4 -type d | head -30
+          ls $THEOS/toolchain/linux/iphone/bin/ 2>/dev/null | head -20
           echo "$THEOS/toolchain/linux/iphone/bin" >> $GITHUB_PATH
           echo "$THEOS/bin" >> $GITHUB_PATH
 
