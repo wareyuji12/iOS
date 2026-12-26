@@ -13,7 +13,11 @@ KovaHax_FILES = Tweak.xm \
 	KittyMemory/MemoryPatch.mm \
 	KittyMemory/KittyUtils.mm \
 	Hacks/Hacks.mm \
+	Game/Unity.mm \
+	Game/ESP.mm \
+	Game/Aimbot.mm \
 	UI/KovaOverlay.mm \
+	UI/SimpleMenu.mm \
 	ImGui/imgui.cpp \
 	ImGui/imgui_draw.cpp \
 	ImGui/imgui_tables.cpp \
@@ -21,8 +25,8 @@ KovaHax_FILES = Tweak.xm \
 	ImGui/imgui_impl_metal.mm \
 	ImGui/imgui_impl_ios.mm
 
-KovaHax_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -I. -IImGui -IUI -DIMGUI_DEFINE_MATH_OPERATORS
-KovaHax_CCFLAGS = -std=c++17 -fobjc-arc -I. -IImGui -IUI -DIMGUI_DEFINE_MATH_OPERATORS
+KovaHax_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -I. -IImGui -IUI -IGame -DIMGUI_DEFINE_MATH_OPERATORS
+KovaHax_CCFLAGS = -std=c++17 -fobjc-arc -I. -IImGui -IUI -IGame -DIMGUI_DEFINE_MATH_OPERATORS
 KovaHax_FRAMEWORKS = UIKit Foundation QuartzCore Metal MetalKit
 
 include $(THEOS_MAKE_PATH)/tweak.mk
