@@ -64,14 +64,25 @@ jobs:
 
       - name: Fetch ImGui sources
         run: |
-          mkdir -p ImGui
-          cd ImGui
           IMGUI_VER=v1.91.5
-          for f in imgui.h imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp imgui_internal.h imstb_rectpack.h imstb_textedit.h imstb_truetype.h imconfig.h; do
-            curl -sSL "https://raw.githubusercontent.com/ocornut/imgui/$IMGUI_VER/$f" -o "$f"
-          done
-          curl -sSL "https://raw.githubusercontent.com/ocornut/imgui/$IMGUI_VER/backends/imgui_impl_metal.h" -o imgui_impl_metal.h
-          curl -sSL "https://raw.githubusercontent.com/ocornut/imgui/$IMGUI_VER/backends/imgui_impl_metal.mm" -o imgui_impl_metal.mm
+          curl -fsSL "https://github.com/ocornut/imgui/archive/refs/tags/$IMGUI_VER.tar.gz" | tar -xz
+          # Verify
+          test -f imgui-1.91.5/imgui.h || (echo "ImGui download failed" && exit 1)
+          # Copy the files we need into ImGui/ (keep our own imgui_impl_ios.* and imgui_settings.h)
+          cp imgui-1.91.5/imgui.h ImGui/
+          cp imgui-1.91.5/imgui.cpp ImGui/
+          cp imgui-1.91.5/imgui_draw.cpp ImGui/
+          cp imgui-1.91.5/imgui_tables.cpp ImGui/
+          cp imgui-1.91.5/imgui_widgets.cpp ImGui/
+          cp imgui-1.91.5/imgui_internal.h ImGui/
+          cp imgui-1.91.5/imstb_rectpack.h ImGui/
+          cp imgui-1.91.5/imstb_textedit.h ImGui/
+          cp imgui-1.91.5/imstb_truetype.h ImGui/
+          cp imgui-1.91.5/imconfig.h ImGui/
+          cp imgui-1.91.5/backends/imgui_impl_metal.h ImGui/
+          cp imgui-1.91.5/backends/imgui_impl_metal.mm ImGui/
+          rm -rf imgui-1.91.5
+          ls -la ImGui/
 
       - name: Build tweak
         run: |
