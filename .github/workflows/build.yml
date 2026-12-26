@@ -36,11 +36,29 @@ jobs:
           # Linux iOS toolchain (prebuilt, L1ghtmann)
           cd /tmp
           curl -L -o toolchain.tar.xz https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz
+          sudo mkdir -p $THEOS/toolchain
+          sudo tar -xf toolchain.tar.xz -C $THEOS/toolchain
+          # Show what we got
+          echo "=== toolchain dir tree ==="
+          find $THEOS/toolchain -maxdepth 5 -type d
+          echo "=== clang binaries ==="
+          find $THEOS/toolchain -name "clang*" -type f
+          # Locate the clang binary and set it up correctly for theos
+          CLANG=$(find $THEOS/toolchain -name "clang" -type f | head -1)
+          CLANGDIR=$(dirname "$CLANG")
+          echo "Found clang at: $CLANG"
+          # Make sure clang++ exists (often symlink to clang)
+          [ -f "$CLANGDIR/clang++" ] || sudo ln -sf clang "$CLANGDIR/clang++"
+          # Theos expects toolchain at $THEOS/toolchain/linux/iphone/bin/
           sudo mkdir -p $THEOS/toolchain/linux/iphone
-          sudo tar -xf toolchain.tar.xz -C $THEOS/toolchain/linux/iphone --strip-components=1
-          # Report what we got
-          find $THEOS/toolchain -maxdepth 4 -type d | head -30
-          ls $THEOS/toolchain/linux/iphone/bin/ 2>/dev/null | head -20
+          # If not already there, symlink the real location
+          if [ ! -d "$THEOS/toolchain/linux/iphone/bin" ]; then
+            TCROOT=$(dirname "$CLANGDIR")
+            sudo ln -sf "$TCROOT/bin" "$THEOS/toolchain/linux/iphone/bin"
+            sudo ln -sf "$TCROOT/lib" "$THEOS/toolchain/linux/iphone/lib" 2>/dev/null || true
+            sudo ln -sf "$TCROOT/include" "$THEOS/toolchain/linux/iphone/include" 2>/dev/null || true
+          fi
+          ls -la $THEOS/toolchain/linux/iphone/bin/ | head -20
           echo "$THEOS/toolchain/linux/iphone/bin" >> $GITHUB_PATH
           echo "$THEOS/bin" >> $GITHUB_PATH
 
