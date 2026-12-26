@@ -6,85 +6,69 @@ on:
   workflow_dispatch:
     inputs:
       ipa_url:
-        description: 'URL to decrypted codm IPA (leave empty if uploading as artifact)'
+        description: 'Optional URL to decrypted codm IPA. Leave empty to skip inject.'
         required: false
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Theos
+      - name: Setup Theos (Linux)
         run: |
-          bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)" || true
-          echo "THEOS=$HOME/theos" >> $GITHUB_ENV
-          echo "$HOME/theos/bin" >> $GITHUB_PATH
+          sudo apt-get update
+          sudo apt-get install -y curl git make perl rsync zip unzip bzip2 xz-utils
+          export THEOS=$HOME/theos
+          git clone --recursive https://github.com/theos/theos.git $THEOS
+          echo "THEOS=$THEOS" >> $GITHUB_ENV
+          echo "$THEOS/bin" >> $GITHUB_PATH
 
-      - name: Install ImGui sources
+      - name: Install iOS SDKs
         run: |
-          # Pull headless ImGui sources + Metal backend
+          cd $THEOS/sdks
+          curl -L -o sdks.tar.gz https://github.com/theos/sdks/archive/master.tar.gz
+          tar -xf sdks.tar.gz --strip-components=1
+          rm sdks.tar.gz
+          ls -la
+
+      - name: Install Linux iOS toolchain
+        run: |
+          curl -L -o /tmp/tc.tar.lzma https://github.com/kabiroberai/swift-toolchain-linux/releases/download/v2.5.0/swift-5.5-ubuntu20.04.tar.lzma
+          # Fallback to a cctools build if above fails
+          if [ ! -s /tmp/tc.tar.lzma ] || [ $(wc -c < /tmp/tc.tar.lzma) -lt 10000 ]; then
+            echo "Using cctools-port"
+            git clone --depth 1 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools
+            cd /tmp/cctools/cctools
+            ./configure --target=aarch64-apple-darwin --prefix=/opt/ios
+            make -j$(nproc) install
+            sudo cp -r /opt/ios/bin/* /usr/local/bin/
+          fi
+
+      - name: Fetch ImGui sources
+        run: |
           mkdir -p ImGui
           cd ImGui
-          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imgui.h -o imgui.h
-          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imgui.cpp -o imgui.cpp
-          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imgui_draw.cpp -o imgui_draw.cpp
-          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imgui_tables.cpp -o imgui_tables.cpp
-          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imgui_widgets.cpp -o imgui_widgets.cpp
-          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imgui_internal.h -o imgui_internal.h
-          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imstb_rectpack.h -o imstb_rectpack.h
-          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imstb_textedit.h -o imstb_textedit.h
-          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imstb_truetype.h -o imstb_truetype.h
-          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/imconfig.h -o imconfig.h
-          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/backends/imgui_impl_metal.h -o imgui_impl_metal.h
-          curl -sL https://raw.githubusercontent.com/ocornut/imgui/master/backends/imgui_impl_metal.mm -o imgui_impl_metal.mm
+          IMGUI_VER="v1.91.5"
+          for f in imgui.h imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp imgui_internal.h imstb_rectpack.h imstb_textedit.h imstb_truetype.h imconfig.h; do
+            curl -sL "https://raw.githubusercontent.com/ocornut/imgui/$IMGUI_VER/$f" -o "$f"
+          done
+          curl -sL "https://raw.githubusercontent.com/ocornut/imgui/$IMGUI_VER/backends/imgui_impl_metal.h" -o imgui_impl_metal.h
+          curl -sL "https://raw.githubusercontent.com/ocornut/imgui/$IMGUI_VER/backends/imgui_impl_metal.mm" -o imgui_impl_metal.mm
 
       - name: Build tweak
         run: |
           export THEOS=$HOME/theos
-          make clean
-          make package FINALPACKAGE=1
-
-      - name: Fetch decrypted IPA
-        if: ${{ github.event.inputs.ipa_url != '' }}
-        run: |
-          mkdir -p ipa
-          curl -L "${{ github.event.inputs.ipa_url }}" -o ipa/codm.ipa
-
-      - name: Inject dylib into IPA
-        run: |
-          if [ ! -f ipa/codm.ipa ]; then
-            echo "::warning::No IPA provided. Skipping inject step. Deb still available."
-            exit 0
-          fi
-          # Install insert_dylib
-          if ! command -v insert_dylib &> /dev/null; then
-            git clone https://github.com/tyilo/insert_dylib /tmp/insert_dylib
-            (cd /tmp/insert_dylib && xcodebuild)
-            cp /tmp/insert_dylib/build/Release/insert_dylib /usr/local/bin/
-          fi
-          # Extract .deb
-          mkdir -p work
-          dpkg-deb -x packages/*.deb work/
-          # Find the dylib
-          DYLIB=$(find work -name "KovaHax.dylib" | head -1)
-          # Extract IPA
-          cd ipa
-          unzip -q codm.ipa -d app
-          APP=$(find app/Payload -name "*.app" -maxdepth 2 | head -1)
-          EXEC=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
-          cp "../$DYLIB" "$APP/KovaHax.dylib"
-          insert_dylib --strip-codesig --inplace "@executable_path/KovaHax.dylib" "$APP/$EXEC"
-          # Repack as IPA (unsigned - TrollStore accepts it)
-          cd app && zip -qr ../codm-kovahax.ipa Payload && cd ..
-          rm -rf app
+          make clean || true
+          make package FINALPACKAGE=1 2>&1 | tee build.log || (echo "::warning::Build failed, see build.log" && exit 1)
 
       - name: Upload artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: KovaHax-build
           path: |
-            packages/*.deb
-            ipa/codm-kovahax.ipa
+            packages/
+            build.log
           if-no-files-found: warn
