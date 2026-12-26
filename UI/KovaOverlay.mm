@@ -59,39 +59,7 @@
 
     CGRect bounds = [UIScreen mainScreen].bounds;
 
-    // Window on top of everything
-    KovaWindow *w = [[KovaWindow alloc] initWithFrame:bounds];
-    w.windowLevel = UIWindowLevelAlert + 10;
-    w.backgroundColor = [UIColor clearColor];
-    w.opaque = NO;
-    w.menuActive = YES;
-    w.menuBounds = bounds;  // whole screen while menu shows; real bounds set per-frame
-
-    // Host VC
-    UIViewController *vc = [UIViewController new];
-    vc.view.backgroundColor = [UIColor clearColor];
-    w.rootViewController = vc;
-
-    // Metal view fills the window; transparent so game shows through
-    KovaMetalView *mv = [[KovaMetalView alloc] initWithFrame:bounds device:device];
-    mv.queue = [device newCommandQueue];
-    mv.delegate = mv;
-    mv.clearColor = MTLClearColorMake(0, 0, 0, 0);
-    mv.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
-    mv.framebufferOnly = NO;
-    mv.opaque = NO;
-    mv.backgroundColor = [UIColor clearColor];
-    mv.layer.opaque = NO;
-    mv.preferredFramesPerSecond = 60;
-    mv.enableSetNeedsDisplay = NO;
-    mv.paused = NO;
-    [vc.view addSubview:mv];
-
-    self.window = w;
-    self.vc = vc;
-    self.view = mv;
-
-    // ImGui setup
+    // 1. ImGui FIRST — context must exist before any renderer touches it.
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -104,9 +72,44 @@
 
     NTIUiBridge::InitFonts(io);
     ImGui_ImplMetal_Init(device);
+
+    // 2. Window + VC
+    KovaWindow *w = [[KovaWindow alloc] initWithFrame:bounds];
+    w.windowLevel = UIWindowLevelAlert + 10;
+    w.backgroundColor = [UIColor clearColor];
+    w.opaque = NO;
+    w.menuActive = YES;
+    w.menuBounds = bounds;
+
+    UIViewController *vc = [UIViewController new];
+    vc.view.backgroundColor = [UIColor clearColor];
+    w.rootViewController = vc;
+
+    // 3. Metal view — create PAUSED to avoid any pre-init draw
+    KovaMetalView *mv = [[KovaMetalView alloc] initWithFrame:bounds device:device];
+    mv.queue = [device newCommandQueue];
+    mv.clearColor = MTLClearColorMake(0, 0, 0, 0);
+    mv.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
+    mv.framebufferOnly = NO;
+    mv.opaque = NO;
+    mv.backgroundColor = [UIColor clearColor];
+    mv.layer.opaque = NO;
+    mv.preferredFramesPerSecond = 60;
+    mv.enableSetNeedsDisplay = NO;
+    mv.paused = YES;  // hold draws
+    mv.delegate = mv;
+    [vc.view addSubview:mv];
+
+    // 4. iOS touch backend needs the view
     ImGui_ImplIOS_Init(mv);
 
+    self.window = w;
+    self.vc = vc;
+    self.view = mv;
+
+    // 5. Now show window and start drawing
     [w makeKeyAndVisible];
+    mv.paused = NO;
     self.visible = YES;
     self.booted = YES;
 
