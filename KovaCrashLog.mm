@@ -260,6 +260,60 @@ static void KovaLog_NSHandler(NSException* ex) {
 // ---------------------------------------------------------------------------
 // Public entry
 // ---------------------------------------------------------------------------
+// On next launch, if a previous-session log exists, load it onto the
+// system pasteboard so the user can just paste it anywhere (iMessage,
+// Notes, Discord, email, bug report), and show it in an alert dialog.
+static void KovaLog_ReplayPreviousSession(void) {
+    NSString* path = [NSString stringWithUTF8String:sLogPath];
+    NSError* err = nil;
+    NSString* content = [NSString stringWithContentsOfFile:path
+                                                  encoding:NSUTF8StringEncoding
+                                                     error:&err];
+    if (!content || content.length == 0) return;
+
+    // Tail: only the last ~8 KB so pasteboard isn't massive.
+    if (content.length > 8192) {
+        content = [content substringFromIndex:(content.length - 8192)];
+    }
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        // Copy to clipboard
+        [UIPasteboard generalPasteboard].string = content;
+        NSLog(@"[KovaHax] previous-session log copied to clipboard (%lu chars)",
+              (unsigned long)content.length);
+
+        // Alert so user knows there's something to paste
+        if (![UIApplication sharedApplication]) return;
+        UIAlertController* a = [UIAlertController
+            alertControllerWithTitle:@"KovaHax log on clipboard"
+                             message:[NSString stringWithFormat:
+                                @"Previous session wrote %lu chars to the\n"
+                                 "KovaHax_log.txt file. The last 8KB are now\n"
+                                 "on your clipboard — paste it in Notes or\n"
+                                 "iMessage to share.\n\nPath: %@",
+                                 (unsigned long)content.length, path]
+                      preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"OK"
+                                              style:UIAlertActionStyleDefault
+                                            handler:nil]];
+        UIWindow* keyWin = nil;
+        if (@available(iOS 13.0, *)) {
+            for (UIScene* s in [UIApplication sharedApplication].connectedScenes) {
+                if (![s isKindOfClass:[UIWindowScene class]]) continue;
+                UIWindowScene* ws = (UIWindowScene*)s;
+                for (UIWindow* w in ws.windows) {
+                    if (w.isKeyWindow) { keyWin = w; break; }
+                }
+                if (keyWin) break;
+            }
+        }
+        if (!keyWin) keyWin = [UIApplication sharedApplication].keyWindow;
+        UIViewController* root = keyWin.rootViewController;
+        while (root.presentedViewController) root = root.presentedViewController;
+        [root presentViewController:a animated:YES completion:nil];
+    });
+}
+
 void KovaCrashLog_Install(void) {
     if (sInstalled) return;
     sInstalled = true;
@@ -285,6 +339,12 @@ void KovaCrashLog_Install(void) {
 
     KovaLog_InstallSignals();
     NSSetUncaughtExceptionHandler(&KovaLog_NSHandler);
+
+    // After app is ready, surface the previous log via clipboard + alert.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        KovaLog_ReplayPreviousSession();
+    });
 
     NSLog(@"[KovaHax] crash logger installed, writing to %s", sLogPath);
 }
