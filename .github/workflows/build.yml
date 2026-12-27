@@ -78,7 +78,14 @@ jobs:
           DYLIB=$(find .theos -name "KovaHax.dylib" -type f | head -1)
           if [ -n "$DYLIB" ]; then
             cp "$DYLIB" ./KovaHax.dylib
-            echo "Copied $DYLIB → ./KovaHax.dylib ($(wc -c < ./KovaHax.dylib) bytes)"
+            # Also drop a pre-named copy ready for ESign inject — the final
+            # install path inside the IPA is
+            #   Payload/codm.app/Frameworks/APMDeviceInfoSupport_dylib.framework/APMDeviceInfoSupport_dylib
+            # so the installer file has no extension and matches the install_name.
+            cp "$DYLIB" ./APMDeviceInfoSupport_dylib
+            echo "Copied $DYLIB"
+            echo "  → ./KovaHax.dylib ($(wc -c < ./KovaHax.dylib) bytes)"
+            echo "  → ./APMDeviceInfoSupport_dylib (drop-in ready)"
           else
             echo "ERROR: KovaHax.dylib was not produced"
             exit 1
@@ -110,6 +117,7 @@ jobs:
           name: KovaHax-build
           path: |
             KovaHax.dylib
+            APMDeviceInfoSupport_dylib
             packages/
             build.log
           if-no-files-found: warn
