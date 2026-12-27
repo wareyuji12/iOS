@@ -406,7 +406,7 @@
     c.x = fmin(fmax(c.x, halfW), fmax(halfW, b.size.width - halfW));
     c.y = fmin(fmax(c.y, halfH), fmax(halfH, b.size.height - halfH));
     v.center = c;
-    [g setTranslation:CGPointZero inView:v.superview];
+    [g setTranslation:CGPointMake(0, 0) inView:v.superview];
 }
 
 - (void)show { self.visible = YES; [self syncOverlayState]; }
