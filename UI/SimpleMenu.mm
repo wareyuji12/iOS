@@ -100,7 +100,7 @@ void Draw() {
                     bool mapped = gKovaAnogsMapped;
                     ImGui::TextColored(mapped ? ImVec4(0.2f, 0.9f, 0.3f, 1.f) : ImVec4(0.9f, 0.3f, 0.3f, 1.f),
                                        "anogs mapped : %s", mapped ? "YES" : "NO");
-                    ImGui::Text("patches applied: %d / 14", gKovaPatchesApplied);
+                    ImGui::Text("patches applied: %d / 765", gKovaPatchesApplied);
 #ifdef KOVA_SAFE_MODE
                     ImGui::Text("SAFE_MODE      : %s", (KOVA_SAFE_MODE ? "ON (no writes)" : "OFF (live)"));
 #endif
