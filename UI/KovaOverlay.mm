@@ -51,6 +51,7 @@
 @property (nonatomic, weak) UIWindow *ownerWindow;
 @property (nonatomic, weak) UIButton *toggleButton;
 @property (nonatomic, weak) UILabel *cornerLabel;
+@property (nonatomic, weak) UIView *bannerView;
 @property (nonatomic, assign) BOOL toggleMovedByUser;
 @end
 
@@ -114,18 +115,25 @@
     CGFloat topPad    = fmax((CGFloat)20.0, safe.top + (CGFloat)8.0);
     CGFloat bottomPad = fmax((CGFloat)20.0, safe.bottom + (CGFloat)8.0);
 
+    if (self.bannerView) {
+        CGFloat maxW = fmax((CGFloat)140.0, b.size.width - leftPad - rightPad);
+        CGFloat w = fmin((CGFloat)290.0, maxW);
+        self.bannerView.frame = CGRectMake(leftPad, topPad, w, 50.0);
+    }
+
     if (self.cornerLabel) {
         CGFloat maxW = fmax((CGFloat)80.0, b.size.width - leftPad - rightPad);
-        CGFloat w = fmin((CGFloat)280.0, maxW);
-        CGFloat y = fmax(topPad, b.size.height - bottomPad - (CGFloat)34.0);
-        self.cornerLabel.frame = CGRectMake(leftPad, y, w, 34.0);
+        CGFloat w = fmin((CGFloat)190.0, maxW);
+        CGFloat y = fmax(topPad, b.size.height - bottomPad - (CGFloat)28.0);
+        self.cornerLabel.frame = CGRectMake(leftPad, y, w, 28.0);
     }
 
     if (self.toggleButton) {
+        CGFloat btnSize = 62.0;
         if (!self.toggleMovedByUser) {
-            CGFloat x = fmax(leftPad, b.size.width - rightPad - (CGFloat)70.0);
-            CGFloat y = fmin(fmax(topPad, (CGFloat)90.0), fmax(topPad, b.size.height - bottomPad - (CGFloat)70.0));
-            self.toggleButton.frame = CGRectMake(x, y, 70.0, 70.0);
+            CGFloat x = fmax(leftPad, b.size.width - rightPad - btnSize);
+            CGFloat y = fmin(fmax(topPad, (CGFloat)90.0), fmax(topPad, b.size.height - bottomPad - btnSize));
+            self.toggleButton.frame = CGRectMake(x, y, btnSize, btnSize);
         } else {
             CGPoint c = self.toggleButton.center;
             CGFloat halfW = self.toggleButton.bounds.size.width * 0.5;
@@ -163,11 +171,13 @@
 @property (nonatomic, strong) KovaOverlayViewController *vc;
 @property (nonatomic, strong) KovaMetalView *view;
 @property (nonatomic, strong) UIButton *toggleBtn;
+@property (nonatomic, weak) UIView *toggleInnerRing;
 @property (nonatomic, assign) BOOL booted;
 @property (nonatomic, assign) BOOL visible;
 @property (nonatomic, assign) BOOL appSuspended;
 @property (nonatomic, assign) BOOL lifecycleRegistered;
 - (void)syncOverlayState;
+- (void)updateToggleButtonAppearance;
 @end
 
 @implementation KovaOverlay
@@ -360,42 +370,77 @@
     w.rootViewController = vc;
 
     // ------------------- UIKit diagnostic banner (Phase 1.1) -------------------
-    CGFloat bannerW = fmin((CGFloat)420.0, bounds.size.width - (CGFloat)40.0);
-    UILabel *banner = [[UILabel alloc] initWithFrame:CGRectMake(20, 80, bannerW, 60)];
-    banner.text = @"KovaHax ACTIVE";
-    banner.textColor = [UIColor whiteColor];
-    banner.backgroundColor = [UIColor colorWithRed:0.71 green:0.07 blue:0.15 alpha:0.95];
-    banner.font = [UIFont boldSystemFontOfSize:26];
-    banner.textAlignment = NSTextAlignmentCenter;
-    banner.layer.cornerRadius = 10;
-    banner.layer.masksToBounds = YES;
-    banner.autoresizingMask = UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;
-    [vc.view addSubview:banner];
+    CGFloat bannerW = fmin((CGFloat)290.0, fmax((CGFloat)140.0, bounds.size.width - (CGFloat)40.0));
+    UIView *bannerCard = [[UIView alloc] initWithFrame:CGRectMake(20, 28, bannerW, 50)];
+    bannerCard.backgroundColor = [UIColor colorWithRed:0.055 green:0.060 blue:0.085 alpha:0.95];
+    bannerCard.layer.cornerRadius = 12.0;
+    bannerCard.layer.masksToBounds = YES;
+    bannerCard.layer.borderWidth = 1.25;
+    bannerCard.layer.borderColor = [UIColor colorWithRed:0.80 green:0.09 blue:0.18 alpha:0.90].CGColor;
+    bannerCard.userInteractionEnabled = NO;
+    bannerCard.autoresizingMask = UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;
 
-    UILabel *corner = [[UILabel alloc] initWithFrame:CGRectMake(20, fmax((CGFloat)20.0, bounds.size.height - (CGFloat)56.0), 280, 34)];
+    UIView *bannerAccent = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 5, 50)];
+    bannerAccent.backgroundColor = [UIColor colorWithRed:0.85 green:0.10 blue:0.20 alpha:1.0];
+    bannerAccent.autoresizingMask = UIViewAutoresizingFlexibleHeight | UIViewAutoresizingFlexibleRightMargin;
+    [bannerCard addSubview:bannerAccent];
+
+    UILabel *banner = [[UILabel alloc] initWithFrame:CGRectMake(12, 0, bannerW - 18.0, 50)];
+    banner.text = @"KovaHax ACTIVE";
+    banner.textColor = [UIColor colorWithWhite:0.96 alpha:1.0];
+    banner.backgroundColor = [UIColor clearColor];
+    banner.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
+    banner.textAlignment = NSTextAlignmentCenter;
+    banner.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [bannerCard addSubview:banner];
+    [vc.view addSubview:bannerCard];
+    vc.bannerView = bannerCard;
+
+    // ------------------- Corner status pill (Phase 1.2) -------------------
+    UILabel *corner = [[UILabel alloc] initWithFrame:CGRectMake(20, fmax((CGFloat)20.0, bounds.size.height - (CGFloat)48.0), 190, 28)];
     corner.text = @"KovaHax v4 running";
-    corner.textColor = [UIColor whiteColor];
-    corner.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.6];
-    corner.font = [UIFont systemFontOfSize:13];
+    corner.textColor = [UIColor colorWithWhite:0.92 alpha:1.0];
+    corner.backgroundColor = [UIColor colorWithRed:0.055 green:0.060 blue:0.085 alpha:0.84];
+    corner.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
     corner.textAlignment = NSTextAlignmentCenter;
-    corner.layer.cornerRadius = 6;
+    corner.layer.cornerRadius = 14.0;
     corner.layer.masksToBounds = YES;
+    corner.layer.borderWidth = 1.0;
+    corner.layer.borderColor = [UIColor colorWithRed:0.80 green:0.09 blue:0.18 alpha:0.45].CGColor;
+    corner.userInteractionEnabled = NO;
     corner.autoresizingMask = UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin;
+
+    UIView *cornerDot = [[UIView alloc] initWithFrame:CGRectMake(11, 11, 6, 6)];
+    cornerDot.backgroundColor = [UIColor colorWithRed:0.90 green:0.14 blue:0.24 alpha:1.0];
+    cornerDot.layer.cornerRadius = 3.0;
+    cornerDot.layer.masksToBounds = YES;
+    [corner addSubview:cornerDot];
+
     [vc.view addSubview:corner];
     vc.cornerLabel = corner;
 
     // ------------------- Floating toggle button (Phase 1.4) -------------------
+    CGFloat btnSize = 62.0;
     UIButton *tb = [UIButton buttonWithType:UIButtonTypeCustom];
-    tb.frame = CGRectMake(fmax((CGFloat)16.0, bounds.size.width - (CGFloat)86.0), 90, 70, 70);
-    tb.backgroundColor = [UIColor colorWithRed:0.71 green:0.07 blue:0.15 alpha:0.9];
-    tb.layer.cornerRadius = 35;
-    tb.layer.borderColor = [UIColor whiteColor].CGColor;
-    tb.layer.borderWidth = 2.0;
-    tb.titleLabel.font = [UIFont boldSystemFontOfSize:14];
-    [tb setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    tb.frame = CGRectMake(fmax((CGFloat)16.0, bounds.size.width - (CGFloat)(btnSize + 16.0)), 90, btnSize, btnSize);
+    tb.layer.cornerRadius = btnSize * 0.5;
+    tb.layer.masksToBounds = NO;
+    tb.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightHeavy];
+    tb.titleLabel.adjustsFontSizeToFitWidth = NO;
+    [tb setTitleColor:[UIColor colorWithWhite:0.97 alpha:1.0] forState:UIControlStateNormal];
     [tb setTitle:@"KOVA" forState:UIControlStateNormal];
     [tb addTarget:self action:@selector(toggleMenu) forControlEvents:UIControlEventTouchUpInside];
     tb.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleBottomMargin;
+
+    UIView *innerRing = [[UIView alloc] initWithFrame:CGRectInset(tb.bounds, 4.0, 4.0)];
+    innerRing.backgroundColor = [UIColor clearColor];
+    innerRing.userInteractionEnabled = NO;
+    innerRing.layer.cornerRadius = (btnSize - 8.0) * 0.5;
+    innerRing.layer.borderWidth = 1.0;
+    innerRing.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [tb addSubview:innerRing];
+    self.toggleInnerRing = innerRing;
+
     [vc.view addSubview:tb];
     // Make it draggable
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
@@ -445,6 +490,7 @@
     mv.ready = YES;
     mv.paused = YES;        // STAY PAUSED until user taps KOVA (avoid Metal conflict w/ Unity)
     self.visible = NO;      // menu closed; banner+button still visible
+    [self updateToggleButtonAppearance];
     self.appSuspended = ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground);
     self.booted = YES;
     [self registerLifecycleObservers];
@@ -452,12 +498,46 @@
     // Fade banner after 4s
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        [UIView animateWithDuration:0.8 animations:^{ banner.alpha = 0.0; }
-                         completion:^(BOOL d){ (void)d; [banner removeFromSuperview]; }];
+        [UIView animateWithDuration:0.8 animations:^{ bannerCard.alpha = 0.0; }
+                         completion:^(BOOL d){ (void)d; [bannerCard removeFromSuperview]; }];
     });
 
     NSLog(@"[KovaHax][UI] booted — window level %.1f, scene=%@",
           w.windowLevel, scene ? @"YES" : @"NO");
+}
+
+- (void)updateToggleButtonAppearance {
+    UIButton *tb = self.toggleBtn;
+    if (!tb) return;
+
+    BOOL open = self.visible;
+    UIColor *bg = open
+        ? [UIColor colorWithRed:0.74 green:0.08 blue:0.17 alpha:0.96]
+        : [UIColor colorWithRed:0.055 green:0.060 blue:0.090 alpha:0.93];
+    UIColor *borderCol = open
+        ? [UIColor colorWithRed:1.0 green:0.42 blue:0.48 alpha:0.95]
+        : [UIColor colorWithRed:0.80 green:0.09 blue:0.18 alpha:0.85];
+    UIColor *ringCol = open
+        ? [UIColor colorWithWhite:1.0 alpha:0.35]
+        : [UIColor colorWithRed:0.85 green:0.12 blue:0.22 alpha:0.30];
+    UIColor *shadowCol = open
+        ? [UIColor colorWithRed:0.88 green:0.10 blue:0.20 alpha:1.0]
+        : [UIColor blackColor];
+
+    tb.layer.borderWidth = open ? 2.0 : 1.75;
+    tb.layer.borderColor = borderCol.CGColor;
+    tb.layer.shadowColor = shadowCol.CGColor;
+    tb.layer.shadowOpacity = open ? 0.65f : 0.55f;
+    tb.layer.shadowRadius = open ? 11.0 : 8.0;
+    tb.layer.shadowOffset = open ? CGSizeMake(0, 2) : CGSizeMake(0, 3);
+    if (self.toggleInnerRing) {
+        self.toggleInnerRing.layer.borderColor = ringCol.CGColor;
+    }
+
+    [UIView animateWithDuration:0.18 animations:^{
+        tb.backgroundColor = bg;
+        tb.transform = open ? CGAffineTransformMakeScale(1.05, 1.05) : CGAffineTransformIdentity;
+    }];
 }
 
 - (void)syncOverlayState {
@@ -465,6 +545,7 @@
     if (!self.visible) {
         ImGui_ImplIOS_ResetTouches();
     }
+    [self updateToggleButtonAppearance];
     // Pause Metal rendering when backgrounded or when menu, ESP, and aimbot are all inactive.
     // Prevents our ImGui Metal encoder fighting CODM's Unity Metal encoder at boot or GPU kills in background.
     BOOL inBg = ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground);
@@ -555,15 +636,21 @@
         float s = (float)(self.uiScale > 0.0 ? self.uiScale : 1.0);
         const char *msg = "KovaHax LOADED";
         ImVec2 ts = ImGui::CalcTextSize(msg);
-        float padX = 28.0f * s;
-        float padY = 16.0f * s;
+        float padX = 24.0f * s;
+        float padY = 14.0f * s;
+        float dotGap = 12.0f * s;
         float cx = io.DisplaySize.x * 0.5f;
         float cy = io.DisplaySize.y * 0.5f;
-        dl->AddRectFilled(ImVec2(cx - ts.x * 0.5f - padX, cy - ts.y * 0.5f - padY),
-                          ImVec2(cx + ts.x * 0.5f + padX, cy + ts.y * 0.5f + padY),
-                          IM_COL32(181, 18, 39, 230), 10.0f * s);
-        dl->AddText(ImVec2(cx - ts.x * 0.5f, cy - ts.y * 0.5f),
-                    IM_COL32(255, 255, 255, 255), msg);
+        float boxW = ts.x + padX * 2.0f + dotGap;
+        float boxH = ts.y + padY * 2.0f;
+        ImVec2 pMin(cx - boxW * 0.5f, cy - boxH * 0.5f);
+        ImVec2 pMax(cx + boxW * 0.5f, cy + boxH * 0.5f);
+
+        dl->AddRectFilled(pMin, pMax, IM_COL32(13, 14, 21, 240), 12.0f * s, ImDrawFlags_RoundCornersAll);
+        dl->AddRect(pMin, pMax, IM_COL32(204, 22, 46, 225), 12.0f * s, ImDrawFlags_RoundCornersAll, 1.5f * s);
+        dl->AddCircleFilled(ImVec2(pMin.x + padX * 0.75f, cy), 4.0f * s, IM_COL32(235, 45, 70, 255), 16);
+        dl->AddText(ImVec2(pMin.x + padX * 0.75f + dotGap, cy - ts.y * 0.5f),
+                    IM_COL32(244, 246, 250, 255), msg);
     }
 
     // Phase 2 + 3: ESP + aimbot FOV draw into background draw list, EVERY frame
