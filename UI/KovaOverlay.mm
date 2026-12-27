@@ -133,7 +133,8 @@
         if (!self.toggleMovedByUser) {
             CGFloat x = fmax(leftPad, b.size.width - rightPad - btnSize);
             CGFloat y = fmin(fmax(topPad, (CGFloat)90.0), fmax(topPad, b.size.height - bottomPad - btnSize));
-            self.toggleButton.frame = CGRectMake(x, y, btnSize, btnSize);
+            self.toggleButton.bounds = CGRectMake(0.0, 0.0, btnSize, btnSize);
+            self.toggleButton.center = CGPointMake(x + btnSize * 0.5, y + btnSize * 0.5);
         } else {
             CGPoint c = self.toggleButton.center;
             CGFloat halfW = self.toggleButton.bounds.size.width * 0.5;
