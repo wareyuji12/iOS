@@ -1,39 +1,16 @@
 #pragma once
 // ============================================================================
-// KovaHax anogs bypass — pure __DATA, zero __TEXT writes
-// Target: anogs 1.6.59 (fat Mach-O, arm64 slice)
-//
-// iOS 26 code-signing monitor kills processes that modify signed __TEXT pages.
-// Every previous crash came from memWrite/mprotect touching __TEXT.
-// This version writes ONLY to __DATA sections (__la_symbol_ptr / __got).
-//
-// Two-stage defense:
-//
-//   STAGE 1 — Rebind anogs's __la_symbol_ptr + __got.
-//             One 8-byte pointer swap kills ALL callsites of a libc import.
-//             720 __stack_chk_fail callsites die from one write.
-//             13 imports + 3 extra detection imports = 16 total.
-//
-//   STAGE 2 — Hook dlsym so AnoSDK exports resolve to our stubs.
-//             Also scan all loaded images for already-resolved AnoSDK
-//             pointers in __la_symbol_ptr / __got and replace them.
-//             No __TEXT write needed — the game/engine never sees the
-//             real AnoSDK report/signature functions.
-//
-// What this does NOT touch:
-//   * __TEXT of anogs (no memWrite, no NOP, no MOV+RET to code pages)
-//   * AnoSDKIoctl / AnoSDKOnRecvData — must round-trip or server flags
+// KovaHax anogs bypass — pure __DATA, direct pointer writes
+// No KittyMemory. No vm_protect. No crash handlers.
 // ============================================================================
-#include "KittyMemory/KittyMemory.h"
-#include "KittyMemory/MemoryPatch.h"
-#import  <Foundation/Foundation.h>
-#import  <mach-o/dyld.h>
-#import  <mach-o/loader.h>
-#import  <mach-o/nlist.h>
-#import  <dlfcn.h>
-#import  <string.h>
-#import  <mach/mach.h>
-#import  <sys/sysctl.h>
+#import <Foundation/Foundation.h>
+#import <mach-o/dyld.h>
+#import <mach-o/loader.h>
+#import <mach-o/nlist.h>
+#import <dlfcn.h>
+#import <string.h>
+#import <mach/mach.h>
+#import <sys/sysctl.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -157,11 +134,11 @@ static int KovaRebindInImage(const struct mach_header_64* hdr, intptr_t slide,
     const struct dysymtab_command* dysym = NULL;
     uintptr_t linkedit_base = 0;
 
-    // section descriptors for __la_symbol_ptr and __got
-    struct { uintptr_t va; size_t size; uint32_t reserved1; } sections[2];
+    struct { uintptr_t va; size_t size; uint32_t reserved1; } sections[8];
     int nSections = 0;
 
     for (uint32_t i = 0; i < hdr->ncmds; i++) {
+        if (lc->cmdsize < sizeof(struct load_command)) break;
         if (lc->cmd == LC_SYMTAB)        symtab = (const struct symtab_command*)lc;
         else if (lc->cmd == LC_DYSYMTAB) dysym  = (const struct dysymtab_command*)lc;
         else if (lc->cmd == LC_SEGMENT_64) {
@@ -170,9 +147,10 @@ static int KovaRebindInImage(const struct mach_header_64* hdr, intptr_t slide,
                 linkedit_base = (uintptr_t)(seg->vmaddr + slide - seg->fileoff);
             }
             const struct section_64* sec = (const struct section_64*)(seg + 1);
-            for (uint32_t s = 0; s < seg->nsects && nSections < 2; s++) {
-                if (strcmp(sec[s].sectname, "__la_symbol_ptr") == 0 ||
-                    strcmp(sec[s].sectname, "__got") == 0) {
+            for (uint32_t s = 0; s < seg->nsects && nSections < 8; s++) {
+                uint8_t type = sec[s].flags & SECTION_TYPE;
+                if (type == S_LAZY_SYMBOL_POINTERS ||
+                    type == S_NON_LAZY_SYMBOL_POINTERS) {
                     sections[nSections].va        = sec[s].addr + slide;
                     sections[nSections].size      = sec[s].size;
                     sections[nSections].reserved1 = sec[s].reserved1;
@@ -192,15 +170,17 @@ static int KovaRebindInImage(const struct mach_header_64* hdr, intptr_t slide,
         size_t nPtrs = sections[sec].size / sizeof(void*);
         void** ptrs  = (void**)sections[sec].va;
         for (size_t j = 0; j < nPtrs; j++) {
-            uint32_t symIdx = indirect[sections[sec].reserved1 + j];
+            uint32_t indIdx = sections[sec].reserved1 + (uint32_t)j;
+            if (indIdx >= dysym->nindirectsyms) break;
+            uint32_t symIdx = indirect[indIdx];
             if (symIdx == 0x80000000u || symIdx == 0x40000000u ||
                 symIdx == (0x80000000u | 0x40000000u)) continue;
             if (symIdx >= symtab->nsyms) continue;
+            if (syms[symIdx].n_un.n_strx >= symtab->strsize) continue;
             const char* name = strs + syms[symIdx].n_un.n_strx;
             if (strcmp(name, symName) == 0) {
-                if (KittyMemory::memWrite(&ptrs[j], &replacement, sizeof(void*))) {
-                    count++;
-                }
+                ptrs[j] = replacement;
+                count++;
             }
         }
     }
@@ -240,6 +220,8 @@ static int KovaRebindGlobal(const char* symName, void* replacement) {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const struct mach_header* mh = _dyld_get_image_header(i);
         if (!mh || mh->magic != MH_MAGIC_64) continue;
+        // Skip dyld shared cache system frameworks (MH_DYLIB_IN_CACHE = 0x80000000)
+        if (mh->flags & 0x80000000u) continue;
         intptr_t slide = _dyld_get_image_vmaddr_slide(i);
         total += KovaRebindInImage((const struct mach_header_64*)mh, slide,
                                     symName, replacement);
@@ -282,7 +264,7 @@ static void* Kova_dlsym_hook(void* handle, const char* symbol) {
             }
         }
     }
-    return sOriginal_dlsym(handle, symbol);
+    return sOriginal_dlsym ? sOriginal_dlsym(handle, symbol) : NULL;
 }
 
 // ---------------------------------------------------------------------------
@@ -297,33 +279,38 @@ inline void InitializeProtection() {
     // === STAGE 1: rebind libc imports in anogs ==============================
     NSLog(@"[KovaHax][AC] === STAGE 1: __la_symbol_ptr + __got rebind ===");
 
-    struct { const char* sym; void* stub; } kImports[] = {
-        { "_kill",                    (void*)Kova_kill_noop              },
-        { "_exit",                    (void*)Kova_exit_noop             },
-        { "_abort",                   (void*)Kova_abort_noop            },
-        { "___stack_chk_fail",        (void*)Kova_stack_chk_fail_noop   },
-        { "___assert_rtn",            (void*)Kova_assert_rtn_noop       },
-        { "___cxa_guard_abort",       (void*)Kova_cxa_guard_abort_noop  },
-        { "___memcpy_chk",            (void*)Kova_memcpy_chk_passthru   },
-        { "_sysctl",                  (void*)Kova_sysctl_noop           },
-        { "_sysctlbyname",            (void*)Kova_sysctlbyname_noop     },
-        { "_task_info",               (void*)Kova_task_info_clean       },
-        { "_mach_vm_region_recurse",  (void*)Kova_vm_region_recurse_blind },
-        { "_syscall",                 (void*)Kova_syscall_noop          },
-        { "_readlink",                (void*)Kova_readlink_blind        },
-        { "_task_get_special_port",   (void*)Kova_task_get_special_port_noop },
-        { "_thread_get_state",        (void*)Kova_thread_get_state_noop },
-        { "_csops",                   (void*)Kova_csops_noop            },
+    struct { const char* sym; void* stub; const char* tag; } kImports[] = {
+        { "_kill",                    (void*)Kova_kill_noop,              "kill"              },
+        { "_exit",                    (void*)Kova_exit_noop,              "exit"              },
+        { "_abort",                   (void*)Kova_abort_noop,             "abort"             },
+        { "___stack_chk_fail",        (void*)Kova_stack_chk_fail_noop,    "stack_chk_fail"    },
+        { "___assert_rtn",            (void*)Kova_assert_rtn_noop,        "assert_rtn"        },
+        { "___cxa_guard_abort",       (void*)Kova_cxa_guard_abort_noop,   "cxa_guard_abort"   },
+        { "___memcpy_chk",            (void*)Kova_memcpy_chk_passthru,    "memcpy_chk"        },
+        { "_sysctl",                  (void*)Kova_sysctl_noop,            "sysctl"            },
+        { "_sysctlbyname",            (void*)Kova_sysctlbyname_noop,      "sysctlbyname"      },
+        { "_task_info",               (void*)Kova_task_info_clean,        "task_info"         },
+        { "_mach_vm_region_recurse",  (void*)Kova_vm_region_recurse_blind,"vm_region_recurse" },
+        { "_syscall",                 (void*)Kova_syscall_noop,           "syscall"           },
+        { "_readlink",                (void*)Kova_readlink_blind,         "readlink"          },
+        { "_task_get_special_port",   (void*)Kova_task_get_special_port_noop,"task_get_special_port"},
+        { "_thread_get_state",        (void*)Kova_thread_get_state_noop,  "thread_get_state"  },
+        { "_csops",                   (void*)Kova_csops_noop,             "csops"             },
     };
     int nImports = sizeof(kImports) / sizeof(kImports[0]);
 
     for (int i = 0; i < nImports; i++) {
         int n = KovaRebindImport("anogs", kImports[i].sym, kImports[i].stub);
-        if (n > 0) hooks++;
+        if (n > 0) {
+            hooks++;
+            NSLog(@"[KovaHax][OK]   %-24s  %d slot(s)", kImports[i].tag, n);
+        } else {
+            NSLog(@"[KovaHax][MISS] %-24s  not in anogs", kImports[i].tag);
+        }
     }
 
     gKovaHooksInstalled = hooks;
-    NSLog(@"[KovaHax][AC] stage1 hooks: %d/%d", hooks, nImports);
+    NSLog(@"[KovaHax][AC] stage1: %d/%d imports hooked", hooks, nImports);
 
     // === STAGE 2: intercept AnoSDK export resolution ========================
     NSLog(@"[KovaHax][AC] === STAGE 2: dlsym hook + global AnoSDK rebind ===");
@@ -347,10 +334,11 @@ inline void InitializeProtection() {
 
     // === SUMMARY ============================================================
     gKovaPatchesApplied = hooks + (dlsymHooked > 0 ? 1 : 0) + alreadyResolved;
-    gKovaBypassActive = (hooks >= 10);
+    gKovaBypassActive = (hooks >= 4);
     NSLog(@"[KovaHax][AC] ============================================");
-    NSLog(@"[KovaHax][AC] BYPASS %s — hooks:%d  dlsym:%d  resolved:%d",
+    NSLog(@"[KovaHax][AC] BYPASS %s — hooks:%d  dlsym:%d  sdk:%d",
           gKovaBypassActive ? "ACTIVE" : "DEGRADED",
           hooks, dlsymHooked, alreadyResolved);
+    NSLog(@"[KovaHax][AC] mode: __DATA only (direct write, no mprotect)");
     NSLog(@"[KovaHax][AC] ============================================");
 }

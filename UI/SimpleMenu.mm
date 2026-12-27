@@ -67,7 +67,8 @@ void Draw() {
         ImGui::Separator();
 
         float footerH = ImGui::GetTextLineHeightWithSpacing() + 12.f * s;
-        if (ImGui::BeginChild("##menu_body", ImVec2(0.0f, -footerH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground)) {
+        float bodyH = ImMax(1.0f, ImGui::GetContentRegionAvail().y - footerH);
+        if (ImGui::BeginChild("##menu_body", ImVec2(0.0f, bodyH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground)) {
             switch (s_tab) {
                 case 0: { // ESP
                     ImGui::Checkbox("Enable ESP (master)", &Hacks::state.esp);
@@ -104,9 +105,9 @@ void Draw() {
                                        "anogs mapped : %s", mapped ? "YES" : "NO");
                     ImGui::TextColored(gKovaBypassActive ? ImVec4(0.2f, 0.9f, 0.3f, 1.f) : ImVec4(0.9f, 0.6f, 0.2f, 1.f),
                                        "bypass       : %s", gKovaBypassActive ? "ACTIVE" : "DEGRADED");
-                    ImGui::Text("import hooks : %d / 16", gKovaHooksInstalled);
+                    ImGui::Text("hooks landed : %d / 16", gKovaHooksInstalled);
                     ImGui::Text("total swaps  : %d", gKovaPatchesApplied);
-                    ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.f, 1.f), "mode: __DATA only (no __TEXT writes)");
+                    ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.f, 1.f), "mode: __DATA direct write (no mprotect)");
 #ifdef KOVA_SAFE_MODE
                     ImGui::Text("SAFE_MODE    : %s", (KOVA_SAFE_MODE ? "ON (skipped)" : "OFF (live)"));
 #endif
