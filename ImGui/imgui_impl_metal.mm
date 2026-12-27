@@ -54,6 +54,8 @@
 @property (nonatomic, assign) MTLPixelFormat colorPixelFormat;
 @property (nonatomic, assign) MTLPixelFormat depthPixelFormat;
 @property (nonatomic, assign) MTLPixelFormat stencilPixelFormat;
+@property (nonatomic, assign) NSUInteger     textureWidth;
+@property (nonatomic, assign) NSUInteger     textureHeight;
 - (instancetype)initWithRenderPassDescriptor:(MTLRenderPassDescriptor*)renderPassDescriptor;
 @end
 
@@ -76,7 +78,7 @@ struct ImGui_ImplMetal_Data
 {
     MetalContext*               SharedMetalContext;
 
-    ImGui_ImplMetal_Data()      { memset((void*)this, 0, sizeof(*this)); }
+    ImGui_ImplMetal_Data()      : SharedMetalContext(nil) {}
 };
 
 static ImGui_ImplMetal_Data*    ImGui_ImplMetal_GetBackendData()    { return ImGui::GetCurrentContext() ? (ImGui_ImplMetal_Data*)ImGui::GetIO().BackendRendererUserData : nullptr; }
@@ -145,6 +147,8 @@ void ImGui_ImplMetal_Shutdown()
 {
     ImGui_ImplMetal_Data* bd = ImGui_ImplMetal_GetBackendData();
     IM_ASSERT(bd != nullptr && "No renderer backend to shutdown, or already shutdown?");
+    if (!bd)
+        return;
     ImGui_ImplMetal_DestroyDeviceObjects();
     ImGui_ImplMetal_DestroyBackendData();
 
@@ -178,12 +182,20 @@ static void ImGui_ImplMetal_SetupRenderState(ImDrawData* drawData, id<MTLCommand
     // Setup viewport, orthographic projection matrix
     // Our visible imgui space lies from draw_data->DisplayPos (top left) to
     // draw_data->DisplayPos+data_data->DisplaySize (bottom right). DisplayMin is typically (0,0) for single viewport apps.
+    double vpW = (double)(drawData->DisplaySize.x * drawData->FramebufferScale.x);
+    double vpH = (double)(drawData->DisplaySize.y * drawData->FramebufferScale.y);
+    FramebufferDescriptor* fbDesc = bd->SharedMetalContext.framebufferDescriptor;
+    if (fbDesc && fbDesc.textureWidth > 0 && fbDesc.textureHeight > 0)
+    {
+        if (vpW > (double)fbDesc.textureWidth)  vpW = (double)fbDesc.textureWidth;
+        if (vpH > (double)fbDesc.textureHeight) vpH = (double)fbDesc.textureHeight;
+    }
     MTLViewport viewport =
     {
         .originX = 0.0,
         .originY = 0.0,
-        .width = (double)(drawData->DisplaySize.x * drawData->FramebufferScale.x),
-        .height = (double)(drawData->DisplaySize.y * drawData->FramebufferScale.y),
+        .width = vpW,
+        .height = vpH,
         .znear = 0.0,
         .zfar = 1.0
     };
@@ -226,6 +238,10 @@ void ImGui_ImplMetal_RenderDrawData(ImDrawData* drawData, id<MTLCommandBuffer> c
     // Avoid rendering when minimized, scale coordinates for retina displays (screen coordinates != framebuffer coordinates)
     int fb_width = (int)(drawData->DisplaySize.x * drawData->FramebufferScale.x);
     int fb_height = (int)(drawData->DisplaySize.y * drawData->FramebufferScale.y);
+    if (ctx.framebufferDescriptor.textureWidth > 0 && fb_width > (int)ctx.framebufferDescriptor.textureWidth)
+        fb_width = (int)ctx.framebufferDescriptor.textureWidth;
+    if (ctx.framebufferDescriptor.textureHeight > 0 && fb_height > (int)ctx.framebufferDescriptor.textureHeight)
+        fb_height = (int)ctx.framebufferDescriptor.textureHeight;
     if (fb_width <= 0 || fb_height <= 0 || drawData->CmdListsCount == 0 || drawData->TotalVtxCount <= 0 || drawData->TotalIdxCount <= 0)
         return;
 
@@ -259,14 +275,20 @@ void ImGui_ImplMetal_RenderDrawData(ImDrawData* drawData, id<MTLCommandBuffer> c
     // Render command lists
     size_t vertexBufferOffset = 0;
     size_t indexBufferOffset = 0;
+    void* vtxDst = vertexBuffer.buffer.contents;
+    void* idxDst = indexBuffer.buffer.contents;
+    if (!vtxDst || !idxDst)
+        return;
     for (int n = 0; n < drawData->CmdListsCount; n++)
     {
         const ImDrawList* draw_list = drawData->CmdLists[n];
+        size_t vtxBytes = (size_t)draw_list->VtxBuffer.Size * sizeof(ImDrawVert);
+        size_t idxBytes = (size_t)draw_list->IdxBuffer.Size * sizeof(ImDrawIdx);
 
-        if (draw_list->VtxBuffer.Size > 0)
-            memcpy((char*)vertexBuffer.buffer.contents + vertexBufferOffset, draw_list->VtxBuffer.Data, (size_t)draw_list->VtxBuffer.Size * sizeof(ImDrawVert));
-        if (draw_list->IdxBuffer.Size > 0)
-            memcpy((char*)indexBuffer.buffer.contents + indexBufferOffset, draw_list->IdxBuffer.Data, (size_t)draw_list->IdxBuffer.Size * sizeof(ImDrawIdx));
+        if (vtxBytes > 0 && vertexBufferOffset + vtxBytes <= vertexBuffer.buffer.length)
+            memcpy((char*)vtxDst + vertexBufferOffset, draw_list->VtxBuffer.Data, vtxBytes);
+        if (idxBytes > 0 && indexBufferOffset + idxBytes <= indexBuffer.buffer.length)
+            memcpy((char*)idxDst + indexBufferOffset, draw_list->IdxBuffer.Data, idxBytes);
 
         for (int cmd_i = 0; cmd_i < draw_list->CmdBuffer.Size; cmd_i++)
         {
@@ -315,7 +337,7 @@ void ImGui_ImplMetal_RenderDrawData(ImDrawData* drawData, id<MTLCommandBuffer> c
                 size_t vtxOffsetBytes = vertexBufferOffset + (size_t)pcmd->VtxOffset * sizeof(ImDrawVert);
                 size_t idxOffsetBytes = indexBufferOffset + (size_t)pcmd->IdxOffset * sizeof(ImDrawIdx);
                 size_t idxDrawBytes = (size_t)pcmd->ElemCount * sizeof(ImDrawIdx);
-                if (vtxOffsetBytes >= vertexBuffer.buffer.length || idxOffsetBytes + idxDrawBytes > indexBuffer.buffer.length)
+                if (vtxOffsetBytes + sizeof(ImDrawVert) > vertexBuffer.buffer.length || idxOffsetBytes + idxDrawBytes > indexBuffer.buffer.length)
                     continue;
 
                 [commandEncoder setScissorRect:scissorRect];
@@ -334,16 +356,18 @@ void ImGui_ImplMetal_RenderDrawData(ImDrawData* drawData, id<MTLCommandBuffer> c
         indexBufferOffset += (size_t)draw_list->IdxBuffer.Size * sizeof(ImDrawIdx);
     }
 
+    __weak MetalContext* weakCtx = ctx;
     [commandBuffer addCompletedHandler:^(id<MTLCommandBuffer>)
     {
         dispatch_async(dispatch_get_main_queue(), ^{
+            MetalContext* liveCtx = weakCtx;
             ImGui_ImplMetal_Data* bd = ImGui_ImplMetal_GetBackendData();
-            if (bd != nullptr)
+            if (bd != nullptr && liveCtx != nil && bd->SharedMetalContext == liveCtx)
             {
-                @synchronized(bd->SharedMetalContext.bufferCache)
+                @synchronized(liveCtx.bufferCache)
                 {
-                    [bd->SharedMetalContext.bufferCache addObject:vertexBuffer];
-                    [bd->SharedMetalContext.bufferCache addObject:indexBuffer];
+                    [liveCtx.bufferCache addObject:vertexBuffer];
+                    [liveCtx.bufferCache addObject:indexBuffer];
                 }
             }
         });
@@ -445,6 +469,8 @@ void ImGui_ImplMetal_DestroyDeviceObjects()
         _colorPixelFormat = renderPassDescriptor.colorAttachments[0].texture.pixelFormat;
         _depthPixelFormat = renderPassDescriptor.depthAttachment.texture.pixelFormat;
         _stencilPixelFormat = renderPassDescriptor.stencilAttachment.texture.pixelFormat;
+        _textureWidth = renderPassDescriptor.colorAttachments[0].texture.width;
+        _textureHeight = renderPassDescriptor.colorAttachments[0].texture.height;
     }
     return self;
 }
@@ -456,6 +482,8 @@ void ImGui_ImplMetal_DestroyDeviceObjects()
     copy.colorPixelFormat = self.colorPixelFormat;
     copy.depthPixelFormat = self.depthPixelFormat;
     copy.stencilPixelFormat = self.stencilPixelFormat;
+    copy.textureWidth = self.textureWidth;
+    copy.textureHeight = self.textureHeight;
     return copy;
 }
 
@@ -512,7 +540,7 @@ void ImGui_ImplMetal_DestroyDeviceObjects()
             for (MetalBuffer* candidate in self.bufferCache)
                 if (candidate.lastReuseTime > self.lastBufferCachePurge)
                     [survivors addObject:candidate];
-            self.bufferCache = [survivors mutableCopy];
+            [self.bufferCache setArray:survivors];
             self.lastBufferCachePurge = now;
         }
 

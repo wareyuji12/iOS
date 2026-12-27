@@ -10,32 +10,28 @@
 namespace KittyMemory {
 
 const struct mach_header_64* getBaseAddressByName(const std::string& imageName) {
+    if (imageName.empty()) return nullptr;
     uint32_t count = _dyld_image_count();
+    const struct mach_header_64* substringMatch = nullptr;
     for (uint32_t i = 0; i < count; ++i) {
         const char* n = _dyld_get_image_name(i);
         if (!n) continue;
-        // Match either exact name or trailing filename component
         const char* slash = strrchr(n, '/');
         const char* fname = slash ? slash + 1 : n;
-        if (imageName == fname || imageName == n || strstr(n, imageName.c_str())) {
+        if (imageName == fname || imageName == n) {
             return (const struct mach_header_64*)_dyld_get_image_header(i);
         }
+        if (!substringMatch && strstr(n, imageName.c_str())) {
+            substringMatch = (const struct mach_header_64*)_dyld_get_image_header(i);
+        }
     }
-    return nullptr;
+    return substringMatch;
 }
 
 uintptr_t imageOffsetToAddress(const std::string& imageName, uintptr_t fileOffset) {
     const struct mach_header_64* hdr = getBaseAddressByName(imageName);
     if (!hdr) return 0;
-    uint32_t count = _dyld_image_count();
-    for (uint32_t i = 0; i < count; ++i) {
-        if ((const struct mach_header_64*)_dyld_get_image_header(i) == hdr) {
-            intptr_t slide = _dyld_get_image_vmaddr_slide(i);
-            return (uintptr_t)hdr + fileOffset - 0; // __TEXT vmaddr is 0 for anogs
-            (void)slide;
-        }
-    }
-    return 0;
+    return (uintptr_t)hdr + fileOffset;
 }
 
 int setAddressProtection(void* address, size_t length, int protection) {

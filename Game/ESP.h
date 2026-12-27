@@ -13,4 +13,8 @@ namespace ESP {
 
     // Returns last error reason (for menu diagnostics).
     const char* LastSkipReason();
+
+    // Configurable max ESP distance (meters).
+    float MaxDistance();
+    void SetMaxDistance(float meters);
 }

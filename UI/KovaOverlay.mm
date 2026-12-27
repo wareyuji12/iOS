@@ -26,6 +26,10 @@
 @property (nonatomic, weak)   UIButton *toggleButton;  // always-interactive
 @end
 @implementation KovaWindow
+- (BOOL)canBecomeKeyWindow {
+    return NO;
+}
+
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     // Always let the toggle button receive touches
     if (self.toggleButton && !self.toggleButton.hidden && self.toggleButton.alpha > 0.01) {
@@ -54,27 +58,41 @@
 
 - (UIViewController *)gameRootViewController {
     UIWindow *owner = self.ownerWindow ? self.ownerWindow : self.viewIfLoaded.window;
+    UIViewController *fallback = nil;
     if (@available(iOS 13.0, *)) {
         UIWindowScene *scene = owner.windowScene;
         if (scene) {
             for (UIWindow *w in scene.windows) {
                 if (w != owner && !w.hidden && w.rootViewController && w.rootViewController != self) {
-                    return w.rootViewController;
+                    if (w.windowLevel == UIWindowLevelNormal) return w.rootViewController;
+                    if (!fallback) fallback = w.rootViewController;
                 }
             }
+            if (fallback) return fallback;
         }
     }
     for (UIWindow *w in [UIApplication sharedApplication].windows) {
         if (w != owner && !w.hidden && w.rootViewController && w.rootViewController != self) {
-            return w.rootViewController;
+            if (w.windowLevel == UIWindowLevelNormal) return w.rootViewController;
+            if (!fallback) fallback = w.rootViewController;
         }
     }
-    return nil;
+    return fallback;
 }
 
 - (BOOL)prefersStatusBarHidden {
     UIViewController *gameVC = [self gameRootViewController];
     return gameVC ? [gameVC prefersStatusBarHidden] : YES;
+}
+
+- (BOOL)prefersHomeIndicatorAutoHidden {
+    UIViewController *gameVC = [self gameRootViewController];
+    return gameVC ? [gameVC prefersHomeIndicatorAutoHidden] : YES;
+}
+
+- (UIRectEdge)preferredScreenEdgesDeferringSystemGestures {
+    UIViewController *gameVC = [self gameRootViewController];
+    return gameVC ? [gameVC preferredScreenEdgesDeferringSystemGestures] : UIRectEdgeNone;
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
@@ -87,20 +105,37 @@
     CGRect b = self.view.bounds;
     if (b.size.width <= 0 || b.size.height <= 0) return;
 
+    UIEdgeInsets safe = UIEdgeInsetsZero;
+    if (@available(iOS 11.0, *)) {
+        safe = self.view.safeAreaInsets;
+    }
+    CGFloat leftPad   = fmax((CGFloat)20.0, safe.left + (CGFloat)8.0);
+    CGFloat rightPad  = fmax((CGFloat)16.0, safe.right + (CGFloat)8.0);
+    CGFloat topPad    = fmax((CGFloat)20.0, safe.top + (CGFloat)8.0);
+    CGFloat bottomPad = fmax((CGFloat)20.0, safe.bottom + (CGFloat)8.0);
+
     if (self.cornerLabel) {
-        CGFloat w = fmin((CGFloat)280.0, b.size.width - (CGFloat)40.0);
-        self.cornerLabel.frame = CGRectMake(20.0, fmax((CGFloat)20.0, b.size.height - (CGFloat)56.0), w, 34.0);
+        CGFloat maxW = fmax((CGFloat)80.0, b.size.width - leftPad - rightPad);
+        CGFloat w = fmin((CGFloat)280.0, maxW);
+        CGFloat y = fmax(topPad, b.size.height - bottomPad - (CGFloat)34.0);
+        self.cornerLabel.frame = CGRectMake(leftPad, y, w, 34.0);
     }
 
     if (self.toggleButton) {
         if (!self.toggleMovedByUser) {
-            self.toggleButton.frame = CGRectMake(fmax((CGFloat)16.0, b.size.width - (CGFloat)86.0), 90.0, 70.0, 70.0);
+            CGFloat x = fmax(leftPad, b.size.width - rightPad - (CGFloat)70.0);
+            CGFloat y = fmin(fmax(topPad, (CGFloat)90.0), fmax(topPad, b.size.height - bottomPad - (CGFloat)70.0));
+            self.toggleButton.frame = CGRectMake(x, y, 70.0, 70.0);
         } else {
             CGPoint c = self.toggleButton.center;
             CGFloat halfW = self.toggleButton.bounds.size.width * 0.5;
             CGFloat halfH = self.toggleButton.bounds.size.height * 0.5;
-            c.x = fmin(fmax(c.x, halfW), fmax(halfW, b.size.width - halfW));
-            c.y = fmin(fmax(c.y, halfH), fmax(halfH, b.size.height - halfH));
+            CGFloat minX = halfW + safe.left;
+            CGFloat maxX = fmax(minX, b.size.width - halfW - safe.right);
+            CGFloat minY = halfH + safe.top;
+            CGFloat maxY = fmax(minY, b.size.height - halfH - safe.bottom);
+            c.x = fmin(fmax(c.x, minX), maxX);
+            c.y = fmin(fmax(c.y, minY), maxY);
             self.toggleButton.center = c;
         }
     }
@@ -130,6 +165,9 @@
 @property (nonatomic, strong) UIButton *toggleBtn;
 @property (nonatomic, assign) BOOL booted;
 @property (nonatomic, assign) BOOL visible;
+@property (nonatomic, assign) BOOL appSuspended;
+@property (nonatomic, assign) BOOL lifecycleRegistered;
+- (void)syncOverlayState;
 @end
 
 @implementation KovaOverlay
@@ -162,10 +200,57 @@
             UIWindowScene *scene = [self activeScene];
             if (scene) {
                 self.window.windowScene = scene;
-                self.window.frame = scene.coordinateSpace.bounds;
+                CGRect bounds = scene.coordinateSpace.bounds;
+                if (bounds.size.width > 0 && bounds.size.height > 0) {
+                    self.window.frame = bounds;
+                    if (self.vc) {
+                        self.vc.view.frame = self.window.bounds;
+                        [self.vc.view setNeedsLayout];
+                    }
+                }
+                if (scene.screen.scale > 0.0 && self.view) {
+                    self.view.contentScaleFactor = scene.screen.scale;
+                    self.view.uiScale = scene.screen.scale;
+                }
                 NSLog(@"[KovaHax][UI] attached late UIWindowScene");
             }
         }
+    }
+}
+
+- (void)registerLifecycleObservers {
+    if (self.lifecycleRegistered) return;
+    self.lifecycleRegistered = YES;
+
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    NSOperationQueue *mq = [NSOperationQueue mainQueue];
+    __weak typeof(self) weakSelf = self;
+
+    void (^onSuspend)(NSNotification *) = ^(NSNotification *n) {
+        (void)n;
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s) return;
+        s.appSuspended = YES;
+        ImGui_ImplIOS_ResetTouches();
+        [s syncOverlayState];
+    };
+    void (^onResume)(NSNotification *) = ^(NSNotification *n) {
+        (void)n;
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s) return;
+        s.appSuspended = NO;
+        [s attachSceneIfNeeded];
+        [s syncOverlayState];
+    };
+
+    [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:mq usingBlock:onSuspend];
+    [nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:mq usingBlock:onSuspend];
+    [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:mq usingBlock:onResume];
+    [nc addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:mq usingBlock:onResume];
+    if (@available(iOS 13.0, *)) {
+        [nc addObserverForName:UISceneWillDeactivateNotification object:nil queue:mq usingBlock:onSuspend];
+        [nc addObserverForName:UISceneDidEnterBackgroundNotification object:nil queue:mq usingBlock:onSuspend];
+        [nc addObserverForName:UISceneDidActivateNotification object:nil queue:mq usingBlock:onResume];
     }
 }
 
@@ -331,7 +416,7 @@
     mv.clearColor = MTLClearColorMake(0, 0, 0, 0);
     mv.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
     mv.depthStencilPixelFormat = MTLPixelFormatInvalid;
-    mv.framebufferOnly = NO;
+    mv.framebufferOnly = YES;
     mv.opaque = NO;
     mv.backgroundColor = [UIColor clearColor];
     mv.layer.opaque = NO;
@@ -360,7 +445,9 @@
     mv.ready = YES;
     mv.paused = YES;        // STAY PAUSED until user taps KOVA (avoid Metal conflict w/ Unity)
     self.visible = NO;      // menu closed; banner+button still visible
+    self.appSuspended = ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground);
     self.booted = YES;
+    [self registerLifecycleObservers];
 
     // Fade banner after 4s
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)),
@@ -378,9 +465,10 @@
     if (!self.visible) {
         ImGui_ImplIOS_ResetTouches();
     }
-    // Pause Metal rendering when menu, ESP, and aimbot are all inactive.
-    // Prevents our ImGui Metal encoder fighting CODM's Unity Metal encoder at boot.
-    BOOL needMetal = self.visible || Hacks::state.esp || Hacks::state.aimbot;
+    // Pause Metal rendering when backgrounded or when menu, ESP, and aimbot are all inactive.
+    // Prevents our ImGui Metal encoder fighting CODM's Unity Metal encoder at boot or GPU kills in background.
+    BOOL inBg = ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground);
+    BOOL needMetal = !self.appSuspended && !inBg && (self.visible || Hacks::state.esp || Hacks::state.aimbot);
     if (self.view) self.view.paused = !needMetal;
 }
 
@@ -403,8 +491,16 @@
     CGRect b = v.superview.bounds;
     CGFloat halfW = v.bounds.size.width * 0.5;
     CGFloat halfH = v.bounds.size.height * 0.5;
-    c.x = fmin(fmax(c.x, halfW), fmax(halfW, b.size.width - halfW));
-    c.y = fmin(fmax(c.y, halfH), fmax(halfH, b.size.height - halfH));
+    UIEdgeInsets safe = UIEdgeInsetsZero;
+    if (@available(iOS 11.0, *)) {
+        safe = v.superview.safeAreaInsets;
+    }
+    CGFloat minX = halfW + safe.left;
+    CGFloat maxX = fmax(minX, b.size.width - halfW - safe.right);
+    CGFloat minY = halfH + safe.top;
+    CGFloat maxY = fmax(minY, b.size.height - halfH - safe.bottom);
+    c.x = fmin(fmax(c.x, minX), maxX);
+    c.y = fmin(fmax(c.y, minY), maxY);
     v.center = c;
     [g setTranslation:CGPointMake(0, 0) inView:v.superview];
 }
@@ -422,7 +518,8 @@
 @implementation KovaMetalView
 
 - (void)drawInMTKView:(MTKView *)view {
-    if (!self.ready || !self.queue) return;
+    if (!self.ready || !self.queue || view.paused) return;
+    if ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground) return;
     if (!ImGui::GetCurrentContext()) return;
     if (view.bounds.size.width <= 0.0 || view.bounds.size.height <= 0.0 ||
         view.drawableSize.width <= 0.0 || view.drawableSize.height <= 0.0) return;
@@ -430,7 +527,8 @@
     MTLRenderPassDescriptor *rpd = view.currentRenderPassDescriptor;
     if (!rpd) return;
     id<MTLTexture> colorTex = rpd.colorAttachments[0].texture;
-    if (!colorTex || colorTex.width == 0 || colorTex.height == 0) return;
+    if (!colorTex || colorTex.width == 0 || colorTex.height == 0 ||
+        colorTex.pixelFormat == MTLPixelFormatInvalid) return;
     id<CAMetalDrawable> drawable = view.currentDrawable;
     if (!drawable) return;
 
@@ -451,8 +549,8 @@
 
     // 120-frame (~2s) "KovaHax LOADED" banner (drawn into the foreground draw list so
     // it shows over everything). Independent proof that Metal + ImGui works.
-    self.frameCount++;
     if (self.frameCount < 120) {
+        self.frameCount++;
         ImDrawList *dl = ImGui::GetForegroundDrawList();
         float s = (float)(self.uiScale > 0.0 ? self.uiScale : 1.0);
         const char *msg = "KovaHax LOADED";

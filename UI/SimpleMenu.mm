@@ -81,8 +81,10 @@ void Draw() {
                     ImGui::Checkbox("Line",     &Hacks::state.espLine);
                     ImGui::Spacing();
                     ImGui::TextDisabled("Max distance (meters)");
-                    static float maxDist = 150.f;
-                    ImGui::SliderFloat("##maxDist", &maxDist, 10.f, 500.f, "%.0f m");
+                    float maxDist = ESP::MaxDistance();
+                    if (ImGui::SliderFloat("##maxDist", &maxDist, 10.f, 500.f, "%.0f m")) {
+                        ESP::SetMaxDistance(maxDist);
+                    }
                     break;
                 }
                 case 1: { // AIM

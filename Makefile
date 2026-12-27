@@ -27,6 +27,6 @@ KovaHax_FILES = Tweak.xm \
 
 KovaHax_CFLAGS = -fobjc-arc -fno-modules -Wno-deprecated-declarations -I. -IImGui -IUI -IGame -DIMGUI_DEFINE_MATH_OPERATORS -DKOVA_SAFE_MODE=0
 KovaHax_CCFLAGS = -std=c++17 -fobjc-arc -fno-modules -Wno-deprecated-declarations -I. -IImGui -IUI -IGame -DIMGUI_DEFINE_MATH_OPERATORS -DKOVA_SAFE_MODE=0
-KovaHax_FRAMEWORKS = UIKit Foundation QuartzCore Metal MetalKit
+KovaHax_FRAMEWORKS = UIKit Foundation QuartzCore Metal MetalKit CoreGraphics
 
 include $(THEOS_MAKE_PATH)/tweak.mk

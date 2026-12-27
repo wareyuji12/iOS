@@ -47,7 +47,7 @@ static constexpr const char* kSymIl2CppResolveIcall      = "il2cpp_resolve_icall
 // ---- Static-offset fallback table (filled in during offset campaign) -------
 // These are RVAs into the codm Mach-O __TEXT when IL2CPP symbols are stripped.
 // kSig_* are signature prefixes used for byte-scan resolution.
-struct {
+struct OffsetTable {
     uintptr_t il2cpp_init              = 0;           // 0 = unresolved
     const char* sig_il2cpp_init        = nullptr;
 
@@ -77,7 +77,9 @@ struct {
 
     // Aim write (angle)
     uintptr_t AimAssist_setAimTarget   = 0;
-} table;
+};
+
+inline OffsetTable table;
 
 // ---- Convenience helper: is Offsets ready enough for a feature? ------------
 inline bool EspReady() {

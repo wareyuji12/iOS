@@ -10,6 +10,10 @@
 namespace ESP {
 
 static const char* s_skipReason = "idle";
+static float s_maxDist = 150.f;
+
+float MaxDistance() { return s_maxDist; }
+void SetMaxDistance(float meters) { s_maxDist = std::max(10.f, std::min(500.f, meters)); }
 
 static inline float Dist2(float ax, float ay, float az, float bx, float by, float bz) {
     float dx = ax - bx, dy = ay - by, dz = az - bz;
@@ -18,6 +22,7 @@ static inline float Dist2(float ax, float ay, float az, float bx, float by, floa
 
 void Draw(ImDrawList* dl, float screenWpx, float screenHpx) {
     if (!dl) { s_skipReason = "no drawlist"; return; }
+    if (screenWpx <= 0.f || screenHpx <= 0.f) { s_skipReason = "invalid viewport"; return; }
     if (!Hacks::state.esp) { s_skipReason = "master toggle off"; return; }
     if (!Unity::Ready()) { s_skipReason = "unity not ready"; return; }
     if (!Offsets::EspReady()) { s_skipReason = "offsets unresolved"; return; }
@@ -31,7 +36,7 @@ void Draw(ImDrawList* dl, float screenWpx, float screenHpx) {
     int n = Unity::EnumerateOtherPlayers(list, 64);
     if (n <= 0) { s_skipReason = "no players"; return; }
 
-    const float maxDist = 150.f;   // TODO: wire to menu
+    const float maxDist = s_maxDist;
     const float maxDist2 = maxDist * maxDist;
     int drawn = 0;
 
@@ -48,13 +53,14 @@ void Draw(ImDrawList* dl, float screenWpx, float screenHpx) {
         if (d2 > maxDist2) continue;
 
         Unity::Vector3 feet = Unity::WorldToScreen(pw);
-        if (feet.z <= 0) continue;  // behind camera
+        if (feet.z <= 0 || !std::isfinite(feet.x) || !std::isfinite(feet.y)) continue;  // behind camera
 
         Unity::Vector3 head = Unity::WorldToScreen({pw.x, pw.y + 1.8f, pw.z});
-        if (head.z <= 0) continue;
+        if (head.z <= 0 || !std::isfinite(head.x) || !std::isfinite(head.y)) continue;
 
-        const float boxW = fabsf(head.y - feet.y) * 0.35f;
         const float boxH = fabsf(head.y - feet.y);
+        if (boxH < 2.0f) continue;
+        const float boxW = boxH * 0.35f;
         const float cx = (head.x + feet.x) * 0.5f;
         const float cy = head.y;
 

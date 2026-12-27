@@ -35,6 +35,9 @@ static bool TryResolveImage() {
             // Open with dlopen so dlsym can look up symbols
             s_codmHandle = dlopen(name, RTLD_NOW | RTLD_NOLOAD);
             if (!s_codmHandle) {
+                s_codmHandle = dlopen(nullptr, RTLD_NOW | RTLD_NOLOAD);
+            }
+            if (!s_codmHandle) {
                 NSLog(@"[KovaHax][Unity] dlopen RTLD_NOLOAD failed; trying RTLD_LAZY");
                 s_codmHandle = dlopen(name, RTLD_LAZY);
             }

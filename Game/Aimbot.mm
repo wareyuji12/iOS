@@ -23,6 +23,7 @@ static void ApplyAimTarget(void* /*player*/) {
 
 void Tick(ImDrawList* fovDraw, float screenWpx, float screenHpx) {
     if (!Hacks::state.aimbot) { s_skipReason = "master off"; return; }
+    if (screenWpx <= 0.f || screenHpx <= 0.f) { s_skipReason = "invalid viewport"; return; }
 
     const float fov = std::max(10.f, std::min(500.f, Hacks::state.aimFov));
     const float cx = screenWpx * 0.5f;
@@ -58,7 +59,7 @@ void Tick(ImDrawList* fovDraw, float screenWpx, float screenHpx) {
         Unity::Vector3 pw = Unity::PlayerPosition(p);
         // Target chest ~= position + Y offset (bone 0 = chest)
         Unity::Vector3 target = Unity::WorldToScreen({pw.x, pw.y + 1.5f, pw.z});
-        if (target.z <= 0) continue;  // behind camera
+        if (target.z <= 0 || !std::isfinite(target.x) || !std::isfinite(target.y)) continue;  // behind camera
 
         float dx = target.x - cx;
         float dy = target.y - cy;

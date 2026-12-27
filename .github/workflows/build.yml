@@ -79,6 +79,7 @@ jobs:
 
       - name: Build tweak
         run: |
+          set -o pipefail
           make clean || true
           make package FINALPACKAGE=1 2>&1 | tee build.log
 
@@ -93,7 +94,31 @@ jobs:
           if [ -n "$DYLIB" ]; then
             cp "$DYLIB" ./KovaHax.dylib
             echo "Copied $DYLIB → ./KovaHax.dylib ($(wc -c < ./KovaHax.dylib) bytes)"
+          else
+            echo "ERROR: KovaHax.dylib was not produced"
+            exit 1
           fi
+
+      - name: Verify dylib contract
+        run: |
+          test -s ./KovaHax.dylib
+          SIZE=$(wc -c < ./KovaHax.dylib)
+          echo "Dylib size: $SIZE bytes"
+          test "$SIZE" -gt 400000
+          python3 -c '
+          import struct
+          with open("KovaHax.dylib", "rb") as f:
+              magic, cputype, cpusubtype, filetype = struct.unpack("<IIII", f.read(16))
+          assert magic == 0xFEEDFACF, f"bad magic: {hex(magic)}"
+          assert cputype == 0x0100000C, f"not arm64: {hex(cputype)}"
+          assert filetype == 6, f"not MH_DYLIB: {filetype}"
+          print(f"Mach-O OK: magic={hex(magic)} cputype={hex(cputype)} filetype={filetype}")
+          '
+          strings ./KovaHax.dylib | grep -Fq "@executable_path/KovaHax.dylib"
+          strings ./KovaHax.dylib | grep -Fq "[KovaHax] dylib loaded"
+          strings ./KovaHax.dylib | grep -Fq "KovaHax ACTIVE"
+          strings ./KovaHax.dylib | grep -Fq "BYPASS"
+          echo "All ready-for-test dylib checks passed"
 
       - name: Upload artifacts
         if: always()
