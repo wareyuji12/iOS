@@ -97,6 +97,51 @@ KOVA_FWD(dladdr,      int, const void*, Dl_info*)
 KOVA_FWD(proc_regionfilename, int, int, uint64_t, void*, uint32_t)
 KOVA_FWD(fopen,       FILE*, const char*, const char*)
 KOVA_FWD(open,        int, const char*, int, ...)
+KOVA_FWD(mach_vm_region_recurse, kern_return_t,
+         vm_map_t, mach_vm_address_t*, mach_vm_size_t*,
+         natural_t*, vm_region_recurse_info_t, mach_msg_type_number_t*)
+
+// ---------------------------------------------------------------------------
+// Our own dylib's load range — so we can tell when anogs is scanning us.
+// ---------------------------------------------------------------------------
+static uintptr_t sKovaSelfBase = 0;
+static size_t    sKovaSelfSize = 0;
+
+static void KovaComputeSelfRange(void) {
+    if (sKovaSelfBase) return;
+    Dl_info info;
+    if (dladdr((void*)&KovaComputeSelfRange, &info) && info.dli_fbase) {
+        sKovaSelfBase = (uintptr_t)info.dli_fbase;
+        // walk mach-o segments to sum __TEXT + __DATA + __DATA_CONST + __LINKEDIT
+        const struct mach_header_64* mh = (const struct mach_header_64*)info.dli_fbase;
+        if (mh->magic == MH_MAGIC_64) {
+            const uint8_t* p = (const uint8_t*)mh + sizeof(*mh);
+            uintptr_t low = (uintptr_t)-1;
+            uintptr_t high = 0;
+            for (uint32_t i = 0; i < mh->ncmds; i++) {
+                const struct load_command* lc = (const struct load_command*)p;
+                if (lc->cmd == LC_SEGMENT_64) {
+                    const struct segment_command_64* seg = (const struct segment_command_64*)lc;
+                    uintptr_t segLo = (uintptr_t)(seg->vmaddr);
+                    uintptr_t segHi = segLo + (uintptr_t)seg->vmsize;
+                    if (segLo < low)  low = segLo;
+                    if (segHi > high) high = segHi;
+                }
+                p += lc->cmdsize;
+            }
+            if (low != (uintptr_t)-1 && high > low) {
+                intptr_t slide = sKovaSelfBase - low;
+                sKovaSelfBase = low + slide;
+                sKovaSelfSize = high - low;
+            }
+        }
+    }
+}
+
+static inline bool KovaAddrInSelf(uintptr_t a) {
+    if (!sKovaSelfBase || !sKovaSelfSize) return false;
+    return a >= sKovaSelfBase && a < sKovaSelfBase + sKovaSelfSize;
+}
 
 // ============================================================================
 // CLOAK TOKENS — any path / symbol / dylib name containing these is hidden.
@@ -285,6 +330,47 @@ static intptr_t Kova_dyld_get_image_vmaddr_slide_cloaked(uint32_t idx) {
     return _dyld_get_image_vmaddr_slide(real);
 }
 
+// Address → image lookup. Hide if address is in our dylib.
+typedef const struct mach_header* (*dyld_hdr_contain_addr_t)(const void*);
+static dyld_hdr_contain_addr_t KovaReal_dyld_hdr_contain_addr = NULL;
+static const struct mach_header* Kova_dyld_image_header_for_addr(const void* addr) {
+    uintptr_t a = (uintptr_t)addr;
+    if (KovaAddrInSelf(a)) return NULL;
+    if (!KovaReal_dyld_hdr_contain_addr) {
+        KovaReal_dyld_hdr_contain_addr = (dyld_hdr_contain_addr_t)
+            dlsym(RTLD_DEFAULT, "dyld_image_header_containing_address");
+    }
+    return KovaReal_dyld_hdr_contain_addr
+        ? KovaReal_dyld_hdr_contain_addr(addr)
+        : NULL;
+}
+
+// Smart vm_region_recurse: forward real call, but if the returned region
+// overlaps OUR dylib, skip it (pretend KERN_INVALID_ADDRESS so the walker
+// thinks no more regions).
+static kern_return_t Kova_mach_vm_region_recurse_smart(
+    vm_map_t task, mach_vm_address_t* addr, mach_vm_size_t* sz,
+    natural_t* depth, vm_region_recurse_info_t info,
+    mach_msg_type_number_t* cnt) {
+    mach_vm_region_recurse_t real = KovaResolve_mach_vm_region_recurse();
+    kern_return_t kr = real ? real(task, addr, sz, depth, info, cnt)
+                            : mach_vm_region_recurse(task, addr, sz, depth, info, cnt);
+    if (kr == KERN_SUCCESS && addr) {
+        uintptr_t regLo = (uintptr_t)*addr;
+        uintptr_t regHi = regLo + (uintptr_t)(sz ? *sz : 0);
+        // if region overlaps our dylib range, skip it — advance addr past us
+        if (regHi > sKovaSelfBase && regLo < sKovaSelfBase + sKovaSelfSize &&
+            sKovaSelfBase && sKovaSelfSize) {
+            *addr = (mach_vm_address_t)(sKovaSelfBase + sKovaSelfSize);
+            if (sz) *sz = 0;
+            // recurse once past ourselves
+            return real ? real(task, addr, sz, depth, info, cnt)
+                        : mach_vm_region_recurse(task, addr, sz, depth, info, cnt);
+        }
+    }
+    return kr;
+}
+
 // ============================================================================
 // Core: write one __got / __la_symbol_ptr slot. anogs is arm64 (no PAC),
 // so we write the RAW pointer. We only unlock __DATA_CONST pages; __TEXT
@@ -433,6 +519,10 @@ inline void InitializeProtection() {
     (void)KovaResolve_proc_regionfilename();
     (void)KovaResolve_fopen();
     (void)KovaResolve_open();
+    (void)KovaResolve_mach_vm_region_recurse();
+    KovaComputeSelfRange();   // learn our own dylib's base + size
+    NSLog(@"[sys][AC] self dylib range: 0x%lx + %zu bytes",
+          (unsigned long)sKovaSelfBase, sKovaSelfSize);
 
     struct { const char* sym; void* stub; const char* tag; } kImports[] = {
         // anti-debug
@@ -454,6 +544,9 @@ inline void InitializeProtection() {
         { "__dyld_get_image_name",         (void*)Kova_dyld_get_image_name_cloaked,     "dyld_get_image_name" },
         { "__dyld_get_image_header",       (void*)Kova_dyld_get_image_header_cloaked,   "dyld_get_image_header"},
         { "__dyld_get_image_vmaddr_slide", (void*)Kova_dyld_get_image_vmaddr_slide_cloaked,"dyld_get_image_vmaddr_slide"},
+        { "_dyld_image_header_containing_address",(void*)Kova_dyld_image_header_for_addr,"dyld_image_header_containing_address"},
+        // memory region walker: pretend our dylib range is empty
+        { "_mach_vm_region_recurse",       (void*)Kova_mach_vm_region_recurse_smart,    "mach_vm_region_recurse"},
     };
     const int nImports = (int)(sizeof(kImports) / sizeof(kImports[0]));
 
