@@ -373,22 +373,24 @@
     // ------------------- UIKit diagnostic banner (Phase 1.1) -------------------
     CGFloat bannerW = fmin((CGFloat)290.0, fmax((CGFloat)140.0, bounds.size.width - (CGFloat)40.0));
     UIView *bannerCard = [[UIView alloc] initWithFrame:CGRectMake(20, 28, bannerW, 50)];
-    bannerCard.backgroundColor = [UIColor colorWithRed:0.055 green:0.060 blue:0.085 alpha:0.95];
-    bannerCard.layer.cornerRadius = 12.0;
+    bannerCard.backgroundColor = [UIColor colorWithRed:0.078 green:0.082 blue:0.098 alpha:0.96];
+    bannerCard.layer.cornerRadius = 16.0;
     bannerCard.layer.masksToBounds = YES;
     bannerCard.layer.borderWidth = 1.25;
-    bannerCard.layer.borderColor = [UIColor colorWithRed:0.80 green:0.09 blue:0.18 alpha:0.90].CGColor;
+    bannerCard.layer.borderColor = [UIColor colorWithRed:1.0 green:0.369 blue:0.384 alpha:0.55].CGColor;
     bannerCard.userInteractionEnabled = NO;
     bannerCard.autoresizingMask = UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;
 
-    UIView *bannerAccent = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 5, 50)];
-    bannerAccent.backgroundColor = [UIColor colorWithRed:0.85 green:0.10 blue:0.20 alpha:1.0];
+    UIView *bannerAccent = [[UIView alloc] initWithFrame:CGRectMake(10, 10, 4, 30)];
+    bannerAccent.backgroundColor = [UIColor colorWithRed:1.0 green:0.369 blue:0.384 alpha:1.0];
+    bannerAccent.layer.cornerRadius = 2.0;
+    bannerAccent.layer.masksToBounds = YES;
     bannerAccent.autoresizingMask = UIViewAutoresizingFlexibleHeight | UIViewAutoresizingFlexibleRightMargin;
     [bannerCard addSubview:bannerAccent];
 
-    UILabel *banner = [[UILabel alloc] initWithFrame:CGRectMake(12, 0, bannerW - 18.0, 50)];
+    UILabel *banner = [[UILabel alloc] initWithFrame:CGRectMake(18, 0, bannerW - 26.0, 50)];
     banner.text = @"KovaHax ACTIVE";
-    banner.textColor = [UIColor colorWithWhite:0.96 alpha:1.0];
+    banner.textColor = [UIColor colorWithRed:0.953 green:0.957 blue:0.965 alpha:1.0];
     banner.backgroundColor = [UIColor clearColor];
     banner.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
     banner.textAlignment = NSTextAlignmentCenter;
@@ -400,19 +402,19 @@
     // ------------------- Corner status pill (Phase 1.2) -------------------
     UILabel *corner = [[UILabel alloc] initWithFrame:CGRectMake(20, fmax((CGFloat)20.0, bounds.size.height - (CGFloat)48.0), 190, 28)];
     corner.text = @"KovaHax v4 running";
-    corner.textColor = [UIColor colorWithWhite:0.92 alpha:1.0];
-    corner.backgroundColor = [UIColor colorWithRed:0.055 green:0.060 blue:0.085 alpha:0.84];
+    corner.textColor = [UIColor colorWithRed:0.953 green:0.957 blue:0.965 alpha:1.0];
+    corner.backgroundColor = [UIColor colorWithRed:0.078 green:0.082 blue:0.098 alpha:0.90];
     corner.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
     corner.textAlignment = NSTextAlignmentCenter;
     corner.layer.cornerRadius = 14.0;
     corner.layer.masksToBounds = YES;
     corner.layer.borderWidth = 1.0;
-    corner.layer.borderColor = [UIColor colorWithRed:0.80 green:0.09 blue:0.18 alpha:0.45].CGColor;
+    corner.layer.borderColor = [UIColor colorWithRed:0.157 green:0.169 blue:0.212 alpha:0.92].CGColor;
     corner.userInteractionEnabled = NO;
     corner.autoresizingMask = UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin;
 
     UIView *cornerDot = [[UIView alloc] initWithFrame:CGRectMake(11, 11, 6, 6)];
-    cornerDot.backgroundColor = [UIColor colorWithRed:0.90 green:0.14 blue:0.24 alpha:1.0];
+    cornerDot.backgroundColor = [UIColor colorWithRed:1.0 green:0.369 blue:0.384 alpha:1.0];
     cornerDot.layer.cornerRadius = 3.0;
     cornerDot.layer.masksToBounds = YES;
     [corner addSubview:cornerDot];
@@ -428,7 +430,7 @@
     tb.layer.masksToBounds = NO;
     tb.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightHeavy];
     tb.titleLabel.adjustsFontSizeToFitWidth = NO;
-    [tb setTitleColor:[UIColor colorWithWhite:0.97 alpha:1.0] forState:UIControlStateNormal];
+    [tb setTitleColor:[UIColor colorWithRed:0.953 green:0.957 blue:0.965 alpha:1.0] forState:UIControlStateNormal];
     [tb setTitle:@"KOVA" forState:UIControlStateNormal];
     [tb addTarget:self action:@selector(toggleMenu) forControlEvents:UIControlEventTouchUpInside];
     tb.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleBottomMargin;
@@ -513,16 +515,16 @@
 
     BOOL open = self.visible;
     UIColor *bg = open
-        ? [UIColor colorWithRed:0.74 green:0.08 blue:0.17 alpha:0.96]
-        : [UIColor colorWithRed:0.055 green:0.060 blue:0.090 alpha:0.93];
+        ? [UIColor colorWithRed:0.949 green:0.322 blue:0.353 alpha:0.96]
+        : [UIColor colorWithRed:0.078 green:0.082 blue:0.098 alpha:0.95];
     UIColor *borderCol = open
-        ? [UIColor colorWithRed:1.0 green:0.42 blue:0.48 alpha:0.95]
-        : [UIColor colorWithRed:0.80 green:0.09 blue:0.18 alpha:0.85];
+        ? [UIColor colorWithRed:1.0 green:0.478 blue:0.494 alpha:0.95]
+        : [UIColor colorWithRed:1.0 green:0.369 blue:0.384 alpha:0.55];
     UIColor *ringCol = open
-        ? [UIColor colorWithWhite:1.0 alpha:0.35]
-        : [UIColor colorWithRed:0.85 green:0.12 blue:0.22 alpha:0.30];
+        ? [UIColor colorWithWhite:1.0 alpha:0.32]
+        : [UIColor colorWithRed:0.953 green:0.957 blue:0.965 alpha:0.14];
     UIColor *shadowCol = open
-        ? [UIColor colorWithRed:0.88 green:0.10 blue:0.20 alpha:1.0]
+        ? [UIColor colorWithRed:1.0 green:0.369 blue:0.384 alpha:1.0]
         : [UIColor blackColor];
 
     tb.layer.borderWidth = open ? 2.0 : 1.75;
@@ -647,11 +649,12 @@
         ImVec2 pMin(cx - boxW * 0.5f, cy - boxH * 0.5f);
         ImVec2 pMax(cx + boxW * 0.5f, cy + boxH * 0.5f);
 
-        dl->AddRectFilled(pMin, pMax, IM_COL32(13, 14, 21, 240), 12.0f * s, ImDrawFlags_RoundCornersAll);
-        dl->AddRect(pMin, pMax, IM_COL32(204, 22, 46, 225), 12.0f * s, ImDrawFlags_RoundCornersAll, 1.5f * s);
-        dl->AddCircleFilled(ImVec2(pMin.x + padX * 0.75f, cy), 4.0f * s, IM_COL32(235, 45, 70, 255), 16);
+        dl->AddRectFilled(pMin, pMax, IM_COL32(20, 21, 25, 246), 14.0f * s, ImDrawFlags_RoundCornersAll);
+        dl->AddRect(pMin, pMax, IM_COL32(255, 94, 98, 166), 14.0f * s, ImDrawFlags_RoundCornersAll, 1.5f * s);
+        dl->AddCircleFilled(ImVec2(pMin.x + padX * 0.75f, cy), 6.0f * s, IM_COL32(255, 94, 98, 56), 16);
+        dl->AddCircleFilled(ImVec2(pMin.x + padX * 0.75f, cy), 4.0f * s, IM_COL32(255, 122, 126, 255), 16);
         dl->AddText(ImVec2(pMin.x + padX * 0.75f + dotGap, cy - ts.y * 0.5f),
-                    IM_COL32(244, 246, 250, 255), msg);
+                    IM_COL32(243, 244, 246, 255), msg);
     }
 
     // Phase 2 + 3: ESP + aimbot FOV draw into background draw list, EVERY frame
