@@ -98,7 +98,7 @@ KOVA_FWD(proc_regionfilename, int, int, uint64_t, void*, uint32_t)
 KOVA_FWD(fopen,       FILE*, const char*, const char*)
 KOVA_FWD(open,        int, const char*, int, ...)
 KOVA_FWD(mach_vm_region_recurse, kern_return_t,
-         vm_map_t, mach_vm_address_t*, mach_vm_size_t*,
+         vm_map_t, vm_address_t*, vm_size_t*,
          natural_t*, vm_region_recurse_info_t, mach_msg_type_number_t*)
 
 // ---------------------------------------------------------------------------
@@ -346,26 +346,22 @@ static const struct mach_header* Kova_dyld_image_header_for_addr(const void* add
 }
 
 // Smart vm_region_recurse: forward real call, but if the returned region
-// overlaps OUR dylib, skip it (pretend KERN_INVALID_ADDRESS so the walker
-// thinks no more regions).
+// overlaps OUR dylib, skip it so the walker thinks we're not there.
 static kern_return_t Kova_mach_vm_region_recurse_smart(
-    vm_map_t task, mach_vm_address_t* addr, mach_vm_size_t* sz,
+    vm_map_t task, vm_address_t* addr, vm_size_t* sz,
     natural_t* depth, vm_region_recurse_info_t info,
     mach_msg_type_number_t* cnt) {
     mach_vm_region_recurse_t real = KovaResolve_mach_vm_region_recurse();
     kern_return_t kr = real ? real(task, addr, sz, depth, info, cnt)
-                            : mach_vm_region_recurse(task, addr, sz, depth, info, cnt);
-    if (kr == KERN_SUCCESS && addr) {
+                            : vm_region_recurse_64(task, addr, sz, depth, info, cnt);
+    if (kr == KERN_SUCCESS && addr && sKovaSelfBase && sKovaSelfSize) {
         uintptr_t regLo = (uintptr_t)*addr;
         uintptr_t regHi = regLo + (uintptr_t)(sz ? *sz : 0);
-        // if region overlaps our dylib range, skip it — advance addr past us
-        if (regHi > sKovaSelfBase && regLo < sKovaSelfBase + sKovaSelfSize &&
-            sKovaSelfBase && sKovaSelfSize) {
-            *addr = (mach_vm_address_t)(sKovaSelfBase + sKovaSelfSize);
+        if (regHi > sKovaSelfBase && regLo < sKovaSelfBase + sKovaSelfSize) {
+            *addr = (vm_address_t)(sKovaSelfBase + sKovaSelfSize);
             if (sz) *sz = 0;
-            // recurse once past ourselves
             return real ? real(task, addr, sz, depth, info, cnt)
-                        : mach_vm_region_recurse(task, addr, sz, depth, info, cnt);
+                        : vm_region_recurse_64(task, addr, sz, depth, info, cnt);
         }
     }
     return kr;
