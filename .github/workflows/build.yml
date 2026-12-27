@@ -2,7 +2,7 @@ name: Build KovaHax iOS
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, 'fix/**', 'feat/**' ]
   workflow_dispatch:
     inputs:
       ipa_url:
