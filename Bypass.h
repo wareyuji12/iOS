@@ -521,17 +521,16 @@ inline void InitializeProtection() {
           (unsigned long)sKovaSelfBase, sKovaSelfSize);
 
     struct { const char* sym; void* stub; const char* tag; } kImports[] = {
-        // anti-debug
+        // anti-debug — forward real, only scrub P_TRACED
         { "_sysctl",                       (void*)Kova_sysctl_noop,                     "sysctl"              },
         { "_sysctlbyname",                 (void*)Kova_sysctlbyname_noop,               "sysctlbyname"        },
-        { "_task_get_special_port",        (void*)Kova_task_get_special_port_noop,      "task_get_special_port"},
-        // JB / tweak file detection
+        // JB / tweak file detection — filter known JB paths
         { "_readlink",                     (void*)Kova_readlink_blind,                  "readlink"            },
         { "_access",                       (void*)Kova_access_blind,                    "access"              },
         { "_stat",                         (void*)Kova_stat_blind,                      "stat"                },
         { "_fopen",                        (void*)Kova_fopen_clean,                     "fopen"               },
         { "_open",                         (void*)Kova_open_clean,                      "open"                },
-        // dlopen / dladdr / dlsym
+        // dlopen / dladdr — hide KovaHax dylib
         { "_dlopen",                       (void*)Kova_dlopen_clean,                    "dlopen"              },
         { "_dladdr",                       (void*)Kova_dladdr_clean,                    "dladdr"              },
         { "_proc_regionfilename",          (void*)Kova_proc_regionfilename_blind,       "proc_regionfilename" },
@@ -541,8 +540,9 @@ inline void InitializeProtection() {
         { "__dyld_get_image_header",       (void*)Kova_dyld_get_image_header_cloaked,   "dyld_get_image_header"},
         { "__dyld_get_image_vmaddr_slide", (void*)Kova_dyld_get_image_vmaddr_slide_cloaked,"dyld_get_image_vmaddr_slide"},
         { "_dyld_image_header_containing_address",(void*)Kova_dyld_image_header_for_addr,"dyld_image_header_containing_address"},
-        // memory region walker: pretend our dylib range is empty
-        { "_mach_vm_region_recurse",       (void*)Kova_mach_vm_region_recurse_smart,    "mach_vm_region_recurse"},
+        // DROPPED (caused hang):
+        //   _task_get_special_port       → returning NULL made anogs mach_msg spin
+        //   _mach_vm_region_recurse smart → iteration re-entered our filter loop
     };
     const int nImports = (int)(sizeof(kImports) / sizeof(kImports[0]));
 

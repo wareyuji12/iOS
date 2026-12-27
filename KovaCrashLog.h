@@ -6,6 +6,7 @@ extern "C" {
 #endif
 void KovaCrashLog_Install(void);
 const char* KovaCrashLog_DocsPath(void);  // NSHomeDirectory()/Documents
+void KovaCrashLog_FlushToClipboard(void); // instant: copy last 8KB of log → UIPasteboard
 #ifdef __cplusplus
 }
 #endif

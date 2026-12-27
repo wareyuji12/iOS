@@ -314,6 +314,22 @@ static void KovaLog_ReplayPreviousSession(void) {
     });
 }
 
+void KovaCrashLog_FlushToClipboard(void) {
+    if (!sInstalled) KovaLog_InitPath();
+    NSString* path = [NSString stringWithUTF8String:sLogPath];
+    NSString* content = [NSString stringWithContentsOfFile:path
+                                                  encoding:NSUTF8StringEncoding
+                                                     error:nil];
+    if (!content || content.length == 0) {
+        content = @"(log is empty)";
+    } else if (content.length > 8192) {
+        content = [content substringFromIndex:(content.length - 8192)];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [UIPasteboard generalPasteboard].string = content;
+    });
+}
+
 void KovaCrashLog_Install(void) {
     if (sInstalled) return;
     sInstalled = true;
