@@ -544,67 +544,26 @@ static void* Kova_dlsym_hook(void* handle, const char* symbol) {
 }
 
 // ---------------------------------------------------------------------------
-// STAGE 3 — __TEXT patches on anogs ban/CRC functions (friend's offsets)
+// STAGE 3 — fishhook-style __DATA rebind for anogs BAN/CRC exports.
 //
-// These targets live in anogs __TEXT. On non-jailbroken iOS we use
-// vm_protect(VM_PROT_READ|VM_PROT_WRITE|VM_PROT_COPY) which creates a private
-// COW page for this process — the real signed page on disk is not touched,
-// so AMFI's code-signing monitor does not SIGKILL us. If VM_PROT_COPY is
-// refused (iOS 26 may lock it), each patch skips cleanly and the __DATA
-// bypass still runs.
+// NOTE: iOS 26 refuses __TEXT writes (AMFI kills the process). So the
+// friend's offsets for internal sub_* functions CANNOT be hooked directly
+// on non-jailbroken iOS — they have no __la_symbol_ptr entry because they
+// are static (not exported).
+//
+// The only legal hook surface on iOS is the GOT: __la_symbol_ptr and __got
+// in whichever image CALLS those functions as EXPORTED symbols. Fishhook
+// does exactly this — and it IS what KovaRebindImport already does. The
+// AnoSDK exports (AnoSDKIoctl, AnoSDKOnRecvSignature, GetReportData[1-4])
+// are the only places the ban-chain is reachable from outside anogs, and
+// our Stage-2 dlsym hook + global rebind already intercepts them.
+//
+// We keep the sub_* offsets above as reference for a future jailbroken
+// build or for anyone who ports this to Android (where mprotect works).
 // ---------------------------------------------------------------------------
-static uintptr_t KovaFindAnogsBase() {
-    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
-        const char* name = _dyld_get_image_name(i);
-        if (!name) continue;
-        const char* base = strrchr(name, '/');
-        base = base ? base + 1 : name;
-        if (strcmp(base, "anogs") == 0) {
-            const struct mach_header* mh = _dyld_get_image_header(i);
-            if (mh) return (uintptr_t)mh;
-        }
-    }
-    return 0;
-}
-
-static bool KovaPatchText4(uintptr_t vmaddr, uint32_t insn, const char* tag) {
-    vm_address_t page   = vmaddr & ~((uintptr_t)PAGE_SIZE - 1);
-    kern_return_t kr = vm_protect(mach_task_self(), page, PAGE_SIZE, FALSE,
-                                   VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
-    if (kr != KERN_SUCCESS) {
-        NSLog(@"[KovaHax][TEXT] %-24s  vm_protect(WRITE|COPY) refused kr=%d", tag, kr);
-        return false;
-    }
-    *(volatile uint32_t*)vmaddr = insn;
-    __builtin___clear_cache((char*)vmaddr, (char*)(vmaddr + 4));
-    vm_protect(mach_task_self(), page, PAGE_SIZE, FALSE,
-               VM_PROT_READ | VM_PROT_EXECUTE);
-    NSLog(@"[KovaHax][TEXT] %-24s  patched @ 0x%lx", tag, (unsigned long)vmaddr);
-    return true;
-}
-
 static int KovaPatchAnogsBanAndCRC() {
-    uintptr_t base = KovaFindAnogsBase();
-    if (!base) {
-        NSLog(@"[KovaHax][TEXT] anogs not mapped yet — skipping __TEXT patches");
-        return 0;
-    }
-    NSLog(@"[KovaHax][TEXT] anogs base: 0x%lx", (unsigned long)base);
-
-    int n = 0;
-    // Patch 1: sub_1850DC prologue → RET (kill ban flag check)
-    if (KovaPatchText4(base + KOVA_OFF_sub_1850DC_BAN_CHECK,
-                       KOVA_ARM64_RET, "sub_1850DC ban_check")) n++;
-    // Patch 2: 0x184DCC branch → NOP (make check always pass)
-    if (KovaPatchText4(base + KOVA_OFF_sub_1850DC_BRANCH,
-                       KOVA_ARM64_NOP, "sub_1850DC branch")) n++;
-    // Patch 3: sub_129AB8 prologue → RET (kill ban reporter)
-    if (KovaPatchText4(base + KOVA_OFF_sub_129AB8_BAN_REPORT,
-                       KOVA_ARM64_RET, "sub_129AB8 ban_report")) n++;
-    // Patch 4: sub_11D804 prologue → RET (kill CRC walker)
-    if (KovaPatchText4(base + KOVA_OFF_sub_11D804_CRC_CHECK,
-                       KOVA_ARM64_RET, "sub_11D804 crc_check")) n++;
-    return n;
+    NSLog(@"[KovaHax][TEXT] skipped — iOS forbids __TEXT writes, use dlsym hook (stage 2)");
+    return 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -688,10 +647,8 @@ inline void InitializeProtection() {
     }
     NSLog(@"[KovaHax][AC] AnoSDK pre-resolved slots replaced: %d", alreadyResolved);
 
-    // === STAGE 3: __TEXT patches on anogs ban/CRC functions (friend's offsets) ==
-    NSLog(@"[KovaHax][AC] === STAGE 3: __TEXT ban/CRC NOP patches ===");
-    int textPatches = KovaPatchAnogsBanAndCRC();
-    NSLog(@"[KovaHax][AC] stage3: %d __TEXT patches applied", textPatches);
+    // === STAGE 3: (iOS skipped — __TEXT writes forbidden by AMFI) =============
+    int textPatches = KovaPatchAnogsBanAndCRC();  // stub, returns 0 on iOS
 
     // === SUMMARY ============================================================
     int totalApplied = hooks + (dlsymHooked > 0 ? 1 : 0) + alreadyResolved + textPatches;
