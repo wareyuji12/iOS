@@ -1,4 +1,5 @@
 #import "KovaOverlay.h"
+#include "KovaFonts.h"
 #include "SimpleMenu.h"
 #include "../ImGui/imgui.h"
 #include "../ImGui/imgui_internal.h"
@@ -35,12 +36,12 @@ namespace Theme {
     constexpr ImU32 SwitchOffRim  = IM_COL32(72,  76,  92,  255); // #484C5C monochrome off rim
     constexpr ImU32 Divider       = IM_COL32(36,  39,  48,  210); // #242730 hairline divider
 
-    // Warm Coral Red accents
-    constexpr ImU32 Coral         = IM_COL32(255, 94,  98,  255); // #FF5E62 primary coral
-    constexpr ImU32 CoralDeep     = IM_COL32(242, 82,  90,  255); // #F2525A rich coral
-    constexpr ImU32 CoralBright   = IM_COL32(255, 122, 126, 255); // #FF7A7E highlight coral
-    constexpr ImU32 CoralSoft     = IM_COL32(255, 94,  98,  36);  // rgba(255, 94, 98, 0.14)
-    constexpr ImU32 CoralBorder   = IM_COL32(255, 94,  98,  140); // rgba(255, 94, 98, 0.55)
+    // Warm Coral Red accents (aligned with OwlHax #FF575A palette)
+    constexpr ImU32 Coral         = IM_COL32(255, 87,  90,  255); // #FF575A primary coral
+    constexpr ImU32 CoralDeep     = IM_COL32(238, 72,  80,  255); // #EE4850 rich coral
+    constexpr ImU32 CoralBright   = IM_COL32(255, 118, 121, 255); // #FF7679 highlight coral
+    constexpr ImU32 CoralSoft     = IM_COL32(255, 87,  90,  36);  // rgba(255, 87, 90, 0.14)
+    constexpr ImU32 CoralBorder   = IM_COL32(255, 87,  90,  140); // rgba(255, 87, 90, 0.55)
 
     // Monochrome typography
     constexpr ImU32 TextPrimary   = IM_COL32(243, 244, 246, 255); // #F3F4F6
@@ -76,8 +77,23 @@ static inline ImU32 LerpColU32(ImU32 a, ImU32 b, float t) {
         ca.w + (cb.w - ca.w) * t));
 }
 
-// ---- Vector Icons (ImDrawList only; zero font-glyph dependency) -----------
-static void DrawTabVectorIcon(ImDrawList* dl, int tabIdx, ImVec2 c, float r, ImU32 col, float s) {
+// ---- Vector / FontAwesome Tab & Telemetry Icons ----------------------------
+static void DrawTabIcon(ImDrawList* dl, int tabIdx, ImVec2 c, float r, ImU32 col, float s, float iconScale = 1.0f) {
+    if (KovaFonts::Loaded && KovaFonts::Icons) {
+        static const char* kGlyphs[4] = {
+            ICON_FA_EYE,
+            ICON_FA_CROSSHAIRS,
+            ICON_FA_SHIELD_ALT,
+            ICON_FA_MICROCHIP
+        };
+        int idx = (tabIdx >= 0 && tabIdx < 4) ? tabIdx : 3;
+        ImFont* f = KovaFonts::SafeIcons();
+        float drawSize = ImMax(8.0f, f->FontSize * iconScale);
+        ImVec2 gs = f->CalcTextSizeA(drawSize, FLT_MAX, 0.0f, kGlyphs[idx]);
+        dl->AddText(f, drawSize, ImVec2(c.x - gs.x * 0.5f, c.y - gs.y * 0.5f), col, kGlyphs[idx]);
+        return;
+    }
+
     float lw = ImMax(1.25f, 1.5f * s);
     if (tabIdx == 0) {
         // Eye icon (ESP)
@@ -161,12 +177,14 @@ static CardScope BeginCard(const char* title, float s, bool accent, float explic
     if (title && title[0] != '\0') {
         float innerW = ImMax(20.0f * s, card.width - card.padX * 2.0f);
         ImVec2 tp = ImGui::GetCursorScreenPos();
-        float lineH = ImGui::GetTextLineHeight();
+        ImFont* titleFont = KovaFonts::SafeSemiBold();
+        ImVec2 ts = KovaFonts::MeasureText(titleFont, title);
+        float lineH = ts.y;
         card.dl->AddRectFilled(
             ImVec2(tp.x, tp.y + 2.0f * s),
             ImVec2(tp.x + 3.0f * s, tp.y + lineH - 2.0f * s),
             accent ? Theme::Coral : Theme::TextMuted, 1.5f * s);
-        card.dl->AddText(ImVec2(tp.x + 9.0f * s, tp.y), Theme::TextSecondary, title);
+        KovaFonts::DrawText(card.dl, titleFont, ImVec2(tp.x + 9.0f * s, tp.y), Theme::TextSecondary, title);
         ImGui::Dummy(ImVec2(innerW, lineH + 2.0f * s));
 
         ImVec2 sepP = ImGui::GetCursorScreenPos();
@@ -219,29 +237,32 @@ static void DrawSummaryMiniCard(const char* title, const char* value, const char
     dl->AddRect(pMin, pMax, Theme::CardBorder, 13.0f * s, ImDrawFlags_RoundCornersAll, 1.0f * s);
 
     float pad = 8.0f * s;
-    float chipR = 7.5f * s;
+    float chipR = 8.5f * s;
     ImVec2 chipCenter(pMin.x + pad + chipR, pMin.y + pad + chipR);
-    dl->AddCircleFilled(chipCenter, chipR, chipBg, 16);
-    if (iconIdx >= 0 && iconIdx <= 2) {
-        DrawTabVectorIcon(dl, iconIdx, chipCenter, 4.5f * s, valueCol, s);
+    dl->AddCircleFilled(chipCenter, chipR, chipBg, 18);
+    if (iconIdx >= 0 && iconIdx <= 3) {
+        DrawTabIcon(dl, iconIdx, chipCenter, 4.5f * s, valueCol, s, 0.72f);
     } else {
         dl->AddCircleFilled(chipCenter, 3.0f * s, valueCol, 12);
     }
 
-    float lineH = ImGui::GetTextLineHeight();
+    ImFont* medFont = KovaFonts::SafeMedium();
+    ImFont* valFont = KovaFonts::SafeSemiBold();
+    float titleH = medFont->FontSize;
+    float valH = valFont->FontSize;
     float textLeft = pMin.x + pad;
     float clipRight = pMax.x - pad;
     if (clipRight > textLeft) {
         dl->PushClipRect(ImVec2(textLeft, pMin.y), ImVec2(clipRight, pMax.y), true);
-        float titleX = chipCenter.x + chipR + 5.0f * s;
+        float titleX = chipCenter.x + chipR + 6.0f * s;
         if (titleX < clipRight) {
-            dl->AddText(ImVec2(titleX, chipCenter.y - lineH * 0.5f), Theme::TextSecondary, title);
+            KovaFonts::DrawText(dl, medFont, ImVec2(titleX, chipCenter.y - titleH * 0.5f), Theme::TextSecondary, title);
         }
         float valY = pMin.y + pad + chipR * 2.0f + 4.0f * s;
-        dl->AddText(ImVec2(textLeft, valY), valueCol, value);
-        float subY = valY + lineH + 1.0f * s;
-        if (sub && sub[0] != '\0' && subY + lineH <= pMax.y - 2.0f * s) {
-            dl->AddText(ImVec2(textLeft, subY), Theme::TextMuted, sub);
+        KovaFonts::DrawText(dl, valFont, ImVec2(textLeft, valY), valueCol, value);
+        float subY = valY + valH + 1.0f * s;
+        if (sub && sub[0] != '\0' && subY + titleH <= pMax.y - 2.0f * s) {
+            KovaFonts::DrawText(dl, medFont, ImVec2(textLeft, subY), Theme::TextMuted, sub);
         }
         dl->PopClipRect();
     }
@@ -297,16 +318,17 @@ static void DrawLeftSidebar(const char* const* labels, int count, int* activeTab
         }
 
         float iconR = 7.5f * s;
-        ImVec2 iconCenter(bMin.x + btnW * 0.5f, bMin.y + btnH * 0.36f);
+        ImVec2 iconCenter(bMin.x + btnW * 0.5f, bMin.y + btnH * 0.35f);
         ImU32 iconCol = active ? Theme::TextPrimary : Theme::TextSecondary;
-        DrawTabVectorIcon(dl, i, iconCenter, iconR, iconCol, s);
+        DrawTabIcon(dl, i, iconCenter, iconR, iconCol, s, 1.05f);
 
         const char* lbl = labels[i] ? labels[i] : "";
-        ImVec2 ts = ImGui::CalcTextSize(lbl);
+        ImFont* lblFont = active ? KovaFonts::SafeSemiBold() : KovaFonts::SafeMedium();
+        ImVec2 ts = KovaFonts::MeasureText(lblFont, lbl);
         ImVec2 textPos(
             bMin.x + (btnW - ts.x) * 0.5f,
-            bMin.y + btnH * 0.62f);
-        dl->AddText(textPos, active ? Theme::TextPrimary : Theme::TextMuted, lbl);
+            bMin.y + btnH * 0.58f);
+        KovaFonts::DrawText(dl, lblFont, textPos, active ? Theme::TextPrimary : Theme::TextMuted, lbl);
 
         ImGui::PopID();
     }
@@ -366,14 +388,15 @@ static bool PillToggle(const char* label, bool* value, float width, float s, boo
     dl->AddCircleFilled(ImVec2(knobX, knobY), knobR, LerpColU32(IM_COL32(190, 194, 204, 255), Theme::TextPrimary, anim), 20);
 
     // Label on left (clipped before switch)
+    ImFont* labelFont = isMaster ? KovaFonts::SafeSemiBold() : KovaFonts::SafeRegular();
     float textPadL = isMaster ? 8.0f * s : 2.0f * s;
-    float textH = ImGui::GetTextLineHeight();
+    float textH = labelFont->FontSize;
     ImVec2 textPos(pMin.x + textPadL, pMin.y + (rowH - textH) * 0.5f);
     ImU32 textCol = (*value || isMaster) ? Theme::TextPrimary : Theme::TextSecondary;
     ImVec2 clipMax(swMin.x - 8.0f * s, pMax.y);
     if (clipMax.x > textPos.x) {
         dl->PushClipRect(pMin, clipMax, true);
-        dl->AddText(textPos, textCol, label);
+        KovaFonts::DrawText(dl, labelFont, textPos, textCol, label);
         dl->PopClipRect();
     }
 
@@ -393,23 +416,25 @@ static bool PillSliderFloat(const char* label, float* value, float minVal, float
 
     ImGui::PushID(label);
     ImVec2 pMin = ImGui::GetCursorScreenPos();
-    float labelH = ImGui::GetTextLineHeight();
+    ImFont* lblFont = KovaFonts::SafeRegular();
+    ImFont* badgeFont = KovaFonts::SafeMedium();
+    float labelH = lblFont->FontSize;
     float headerH = labelH + 4.0f * s;
     float touchH = 26.0f * s;
 
     // Header row: label left, value pill right
-    dl->AddText(ImVec2(pMin.x, pMin.y + 1.0f * s), Theme::TextSecondary, label);
+    KovaFonts::DrawText(dl, lblFont, ImVec2(pMin.x, pMin.y + 1.0f * s), Theme::TextSecondary, label);
     char valBuf[48];
     std::snprintf(valBuf, sizeof(valBuf), fmt, *value);
-    ImVec2 vSize = ImGui::CalcTextSize(valBuf);
+    ImVec2 vSize = KovaFonts::MeasureText(badgeFont, valBuf);
     float badgePadX = 8.0f * s;
-    float badgeH = labelH + 2.0f * s;
+    float badgeH = ImMax(badgeFont->FontSize + 4.0f * s, labelH + 2.0f * s);
     float badgeW = vSize.x + badgePadX * 2.0f;
     ImVec2 badgeMin(pMin.x + rowW - badgeW, pMin.y);
     ImVec2 badgeMax(pMin.x + rowW, pMin.y + badgeH);
     dl->AddRectFilled(badgeMin, badgeMax, Theme::TrackBg, badgeH * 0.5f, ImDrawFlags_RoundCornersAll);
     dl->AddRect(badgeMin, badgeMax, Theme::CardBorder, badgeH * 0.5f, ImDrawFlags_RoundCornersAll, 1.0f * s);
-    dl->AddText(ImVec2(badgeMin.x + badgePadX, badgeMin.y + (badgeH - vSize.y) * 0.5f), Theme::TextPrimary, valBuf);
+    KovaFonts::DrawText(dl, badgeFont, ImVec2(badgeMin.x + badgePadX, badgeMin.y + (badgeH - vSize.y) * 0.5f), Theme::TextPrimary, valBuf);
 
     // Interactive track hit area
     ImGui::Dummy(ImVec2(rowW, ImMax(1.0f, headerH - ImGui::GetStyle().ItemSpacing.y)));
@@ -463,9 +488,10 @@ static bool SegmentedSelector(const char* label, int* value, const char* const* 
     float rowW = ImMax(100.0f * s, width);
 
     ImGui::PushID(label);
+    ImFont* lblFont = KovaFonts::SafeRegular();
     ImVec2 lp = ImGui::GetCursorScreenPos();
-    float labelH = ImGui::GetTextLineHeight();
-    dl->AddText(lp, Theme::TextSecondary, label);
+    float labelH = lblFont->FontSize;
+    KovaFonts::DrawText(dl, lblFont, lp, Theme::TextSecondary, label);
     ImGui::Dummy(ImVec2(rowW, ImMax(1.0f, labelH - 4.0f * s)));
 
     float trackH = 30.0f * s;
@@ -508,8 +534,10 @@ static bool SegmentedSelector(const char* label, int* value, const char* const* 
         }
 
         const char* opt = options[i] ? options[i] : "";
-        ImVec2 ts = ImGui::CalcTextSize(opt);
-        dl->AddText(
+        ImFont* optFont = selected ? KovaFonts::SafeSemiBold() : KovaFonts::SafeMedium();
+        ImVec2 ts = KovaFonts::MeasureText(optFont, opt);
+        KovaFonts::DrawText(
+            dl, optFont,
             ImVec2((pillMin.x + pillMax.x - ts.x) * 0.5f, (pillMin.y + pillMax.y - ts.y) * 0.5f),
             selected ? Theme::TextPrimary : Theme::TextSecondary,
             opt);
@@ -530,22 +558,24 @@ static void StatusPillRow(const char* label, const char* pillText,
     float rowH = 25.0f * s;
     ImVec2 pMin = ImGui::GetCursorScreenPos();
 
-    ImVec2 ts = ImGui::CalcTextSize(pillText);
+    ImFont* lblFont = KovaFonts::SafeRegular();
+    ImFont* pillFont = KovaFonts::SafeMedium();
+    ImVec2 ts = KovaFonts::MeasureText(pillFont, pillText);
     float pillPadX = 9.0f * s;
     float pillH = 20.0f * s;
     float pillW = ts.x + pillPadX * 2.0f;
     ImVec2 pillMin(pMin.x + rowW - pillW, pMin.y + (rowH - pillH) * 0.5f);
     ImVec2 pillMax(pMin.x + rowW, pillMin.y + pillH);
 
-    float lineH = ImGui::GetTextLineHeight();
+    float lineH = lblFont->FontSize;
     float labelClipX = ImMax(pMin.x + 20.0f * s, pillMin.x - 8.0f * s);
     dl->PushClipRect(pMin, ImVec2(labelClipX, pMin.y + rowH), true);
-    dl->AddText(ImVec2(pMin.x, pMin.y + (rowH - lineH) * 0.5f), Theme::TextSecondary, label);
+    KovaFonts::DrawText(dl, lblFont, ImVec2(pMin.x, pMin.y + (rowH - lineH) * 0.5f), Theme::TextSecondary, label);
     dl->PopClipRect();
 
     dl->AddRectFilled(pillMin, pillMax, bgCol, pillH * 0.5f, ImDrawFlags_RoundCornersAll);
     dl->AddRect(pillMin, pillMax, borderCol, pillH * 0.5f, ImDrawFlags_RoundCornersAll, 1.0f * s);
-    dl->AddText(ImVec2(pillMin.x + pillPadX, pillMin.y + (pillH - ts.y) * 0.5f), textCol, pillText);
+    KovaFonts::DrawText(dl, pillFont, ImVec2(pillMin.x + pillPadX, pillMin.y + (pillH - ts.y) * 0.5f), textCol, pillText);
 
     ImGui::Dummy(ImVec2(rowW, rowH));
 }
@@ -554,15 +584,16 @@ static void DiagnosticRow(const char* label, const char* reason, float width, fl
     if (!label) return;
     const char* safeReason = reason ? reason : "idle";
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* diagFont = KovaFonts::SafeMedium();
     float rowW = ImMax(100.0f * s, width);
     float rowH = 22.0f * s;
     ImVec2 pMin = ImGui::GetCursorScreenPos();
-    float lineH = ImGui::GetTextLineHeight();
+    float lineH = diagFont->FontSize;
 
     char buf[128];
     std::snprintf(buf, sizeof(buf), "%s: %s", label, safeReason);
     dl->PushClipRect(pMin, ImVec2(pMin.x + rowW, pMin.y + rowH), true);
-    dl->AddText(ImVec2(pMin.x, pMin.y + (rowH - lineH) * 0.5f), Theme::TextMuted, buf);
+    KovaFonts::DrawText(dl, diagFont, ImVec2(pMin.x, pMin.y + (rowH - lineH) * 0.5f), Theme::TextMuted, buf);
     dl->PopClipRect();
 
     ImGui::Dummy(ImVec2(rowW, rowH));
@@ -570,18 +601,19 @@ static void DiagnosticRow(const char* label, const char* reason, float width, fl
 
 // ---- Top Header Telemetry Pill Helper --------------------------------------
 static float MeasureHeaderPill(const char* text, float s) {
-    ImVec2 ts = ImGui::CalcTextSize(text);
+    ImVec2 ts = KovaFonts::MeasureText(KovaFonts::SafeMedium(), text);
     return 18.0f * s + ts.x + 10.0f * s;
 }
 
 static void DrawHeaderPill(ImDrawList* dl, ImVec2 pMin, float pillW, float pillH,
                            const char* text, ImU32 dotCol, ImU32 bgCol, ImU32 borderCol, ImU32 textCol, float s) {
+    ImFont* pillFont = KovaFonts::SafeMedium();
     ImVec2 pMax(pMin.x + pillW, pMin.y + pillH);
     dl->AddRectFilled(pMin, pMax, bgCol, pillH * 0.5f, ImDrawFlags_RoundCornersAll);
     dl->AddRect(pMin, pMax, borderCol, pillH * 0.5f, ImDrawFlags_RoundCornersAll, 1.0f * s);
     dl->AddCircleFilled(ImVec2(pMin.x + 10.0f * s, (pMin.y + pMax.y) * 0.5f), 3.0f * s, dotCol, 12);
-    ImVec2 ts = ImGui::CalcTextSize(text);
-    dl->AddText(ImVec2(pMin.x + 17.0f * s, pMin.y + (pillH - ts.y) * 0.5f), textCol, text);
+    ImVec2 ts = KovaFonts::MeasureText(pillFont, text);
+    KovaFonts::DrawText(dl, pillFont, ImVec2(pMin.x + 17.0f * s, pMin.y + (pillH - ts.y) * 0.5f), textCol, text);
 }
 
 // ---- Main Menu Entry -------------------------------------------------------
@@ -639,19 +671,22 @@ void Draw() {
         // ---- Top Header Bar ------------------------------------------------
         {
             ImVec2 hp = ImGui::GetCursorScreenPos();
-            float headerH = 28.0f * s;
-            float lineH = ImGui::GetTextLineHeight();
+            float headerH = 30.0f * s;
 
-            // Coral orb + Brand + v4 badge
-            winDl->AddCircleFilled(ImVec2(hp.x + 6.0f * s, hp.y + headerH * 0.5f), 6.0f * s, IM_COL32(255, 94, 98, 52), 16);
+            // Coral orb + Auto Techno Wordmark + v4 badge
+            winDl->AddCircleFilled(ImVec2(hp.x + 6.0f * s, hp.y + headerH * 0.5f), 6.0f * s, IM_COL32(255, 87, 90, 52), 16);
             winDl->AddCircleFilled(ImVec2(hp.x + 6.0f * s, hp.y + headerH * 0.5f), 3.5f * s, Theme::CoralBright, 16);
 
-            const char* brand = "KovaHax";
-            ImVec2 brandSize = ImGui::CalcTextSize(brand);
-            winDl->AddText(ImVec2(hp.x + 17.0f * s, hp.y + (headerH - lineH) * 0.5f), Theme::TextPrimary, brand);
+            ImFont* brandFont = KovaFonts::SafeBrand();
+            const char* brand = "KOVAHAX";
+            ImVec2 brandSize = KovaFonts::MeasureText(brandFont, brand);
+            KovaFonts::DrawText(winDl, brandFont,
+                                ImVec2(hp.x + 17.0f * s, hp.y + (headerH - brandSize.y) * 0.5f),
+                                Theme::TextPrimary, brand);
 
+            ImFont* verFont = KovaFonts::SafeMedium();
             const char* verBadge = "v4";
-            ImVec2 vs = ImGui::CalcTextSize(verBadge);
+            ImVec2 vs = KovaFonts::MeasureText(verFont, verBadge);
             float vx = hp.x + 17.0f * s + brandSize.x + 8.0f * s;
             float vh = 18.0f * s;
             float vw = vs.x + 12.0f * s;
@@ -659,7 +694,9 @@ void Draw() {
             ImVec2 vMax(vx + vw, vMin.y + vh);
             winDl->AddRectFilled(vMin, vMax, Theme::CoralSoft, vh * 0.5f, ImDrawFlags_RoundCornersAll);
             winDl->AddRect(vMin, vMax, Theme::CoralBorder, vh * 0.5f, ImDrawFlags_RoundCornersAll, 1.0f * s);
-            winDl->AddText(ImVec2(vMin.x + 6.0f * s, vMin.y + (vh - vs.y) * 0.5f), Theme::CoralBright, verBadge);
+            KovaFonts::DrawText(winDl, verFont,
+                                ImVec2(vMin.x + 6.0f * s, vMin.y + (vh - vs.y) * 0.5f),
+                                Theme::CoralBright, verBadge);
 
             // Far-right circular dark close chevron button
             float closeSize = 26.0f * s;
@@ -674,13 +711,23 @@ void Draw() {
                                    closeHov ? Theme::CardElevated : Theme::CardBg, 24);
             winDl->AddCircle(closeCenter, closeSize * 0.5f,
                              closeHov ? Theme::CoralBorder : Theme::CardBorder, 24, 1.0f * s);
-            float cr = 4.2f * s;
-            ImVec2 chev[3] = {
-                ImVec2(closeCenter.x + cr * 0.55f, closeCenter.y - cr),
-                ImVec2(closeCenter.x - cr * 0.55f, closeCenter.y),
-                ImVec2(closeCenter.x + cr * 0.55f, closeCenter.y + cr)
-            };
-            winDl->AddPolyline(chev, 3, closeHov ? Theme::CoralBright : Theme::TextPrimary, ImDrawFlags_None, 1.6f * s);
+            if (KovaFonts::Loaded && KovaFonts::Icons) {
+                ImFont* iconFont = KovaFonts::SafeIcons();
+                float sz = ImMax(8.0f, iconFont->FontSize * 0.85f);
+                ImVec2 gs = iconFont->CalcTextSizeA(sz, FLT_MAX, 0.0f, ICON_FA_CHEVRON_LEFT);
+                winDl->AddText(iconFont, sz,
+                               ImVec2(closeCenter.x - gs.x * 0.55f, closeCenter.y - gs.y * 0.5f),
+                               closeHov ? Theme::CoralBright : Theme::TextPrimary,
+                               ICON_FA_CHEVRON_LEFT);
+            } else {
+                float cr = 4.2f * s;
+                ImVec2 chev[3] = {
+                    ImVec2(closeCenter.x + cr * 0.55f, closeCenter.y - cr),
+                    ImVec2(closeCenter.x - cr * 0.55f, closeCenter.y),
+                    ImVec2(closeCenter.x + cr * 0.55f, closeCenter.y + cr)
+                };
+                winDl->AddPolyline(chev, 3, closeHov ? Theme::CoralBright : Theme::TextPrimary, ImDrawFlags_None, 1.6f * s);
+            }
 
             // Telemetry pills packed cleanly to the left of the close button
             float rightCursor = closeMin.x - 8.0f * s;
@@ -762,15 +809,16 @@ void Draw() {
                 const char* secSubs[]   = {
                     "VISUAL OVERLAY & DISTANCE CONTROLS",
                     "TARGETING, TRIGGER & PRECISION",
-                    "ANTI-CHEAT HOOKS & GAME BRIDGE"
+                    "HOOK TELEMETRY & GAME BRIDGE"
                 };
                 int idx = ImClamp(s_tab, 0, 2);
                 ImDrawList* dl = ImGui::GetWindowDrawList();
+                ImFont* titleFont = KovaFonts::SafeBold();
+                ImFont* subFont = KovaFonts::SafeMedium();
                 ImVec2 sp = ImGui::GetCursorScreenPos();
-                float lineH = ImGui::GetTextLineHeight();
-                dl->AddText(sp, Theme::TextPrimary, secTitles[idx]);
-                dl->AddText(ImVec2(sp.x, sp.y + lineH + 1.0f * s), Theme::TextMuted, secSubs[idx]);
-                ImGui::Dummy(ImVec2(contentW, lineH * 2.0f + 4.0f * s));
+                KovaFonts::DrawText(dl, titleFont, sp, Theme::TextPrimary, secTitles[idx]);
+                KovaFonts::DrawText(dl, subFont, ImVec2(sp.x, sp.y + titleFont->FontSize + 1.0f * s), Theme::TextMuted, secSubs[idx]);
+                ImGui::Dummy(ImVec2(contentW, titleFont->FontSize + subFont->FontSize + 5.0f * s));
             }
 
             // Top Summary Mini-Card Row (4 live telemetry cards; 4-across or 2x2)
@@ -780,7 +828,7 @@ void Draw() {
                 float miniW = fourAcross
                     ? (contentW - miniGap * 3.0f) * 0.25f
                     : (contentW - miniGap) * 0.5f;
-                float miniH = 62.0f * s;
+                float miniH = 66.0f * s;
 
                 char espSub[24];
                 std::snprintf(espSub, sizeof(espSub), "Max %.0f m", ESP::MaxDistance());
@@ -984,11 +1032,14 @@ void Draw() {
                         std::snprintf(dispVal, sizeof(dispVal), "%.0fx%.0f", ds.x, ds.y);
                         StatusPillRow("Display", dispVal, Theme::NeutralBg, Theme::NeutralBorder, Theme::NeutralText, cardInnerW, s);
 
+                        ImFont* noteFont = KovaFonts::SafeMedium();
+                        ImGui::PushFont(noteFont);
                         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(Theme::TextMuted));
                         ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + cardInnerW);
                         ImGui::TextUnformatted("Offsets.h ships with zero values. Fill them via Il2CppDumper -> Offsets.md step-by-step.");
                         ImGui::PopTextWrapPos();
                         ImGui::PopStyleColor();
+                        ImGui::PopFont();
                         EndCard(card);
                     }
                     ImGui::EndGroup();

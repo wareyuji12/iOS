@@ -11,6 +11,7 @@
 #import "../ImGui/imgui_impl_metal.h"
 #import "../ImGui/imgui_impl_ios.h"
 #import "SimpleMenu.h"
+#import "KovaFonts.h"
 #import "../Hacks/Hacks.h"
 #import "../Game/Unity.h"
 #import "../Game/ESP.h"
@@ -235,11 +236,11 @@
 
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     NSOperationQueue *mq = [NSOperationQueue mainQueue];
-    __unsafe_unretained __typeof__(self) weakSelf = self;
+    __weak __typeof__(self) weakSelf = self;
 
     void (^onSuspend)(NSNotification *) = ^(NSNotification *n) {
         (void)n;
-        __typeof__(weakSelf) s = weakSelf;
+        __strong __typeof__(weakSelf) s = weakSelf;
         if (!s) return;
         s.appSuspended = YES;
         ImGui_ImplIOS_ResetTouches();
@@ -247,7 +248,7 @@
     };
     void (^onResume)(NSNotification *) = ^(NSNotification *n) {
         (void)n;
-        __typeof__(weakSelf) s = weakSelf;
+        __strong __typeof__(weakSelf) s = weakSelf;
         if (!s) return;
         s.appSuspended = NO;
         [s attachSceneIfNeeded];
@@ -322,14 +323,8 @@
     io.DisplaySize = ImVec2((float)(bounds.size.width * sscale), (float)(bounds.size.height * sscale));
     io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
 
-    // Rasterize crisp Retina font directly at scaled pixel size so FontGlobalScale stays 1.0f.
-    ImFontConfig fontCfg;
-    fontCfg.SizePixels = roundf(14.0f * (float)sscale);
-    fontCfg.OversampleH = 2;
-    fontCfg.OversampleV = 1;
-    fontCfg.PixelSnapH = true;
-    io.Fonts->AddFontDefault(&fontCfg);
-    io.Fonts->Build();
+    // Rasterize bundled Manrope, Auto Techno, and FontAwesome glyphs at physical pixel scale.
+    KovaFonts::BuildAtlas(io, (float)sscale);
 
     ImGuiStyle& style = ImGui::GetStyle();
     style.ScaleAllSizes((float)sscale);
@@ -500,11 +495,22 @@
     self.booted = YES;
     [self registerLifecycleObservers];
 
-    // Fade banner after 4s
+    // Fade banner after 4s and clear strong VC reference on completion
+    __weak UIView *weakBanner = bannerCard;
+    __weak KovaOverlayViewController *weakVc = vc;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        [UIView animateWithDuration:0.8 animations:^{ bannerCard.alpha = 0.0; }
-                         completion:^(BOOL d){ (void)d; [bannerCard removeFromSuperview]; }];
+        UIView *b = weakBanner;
+        if (!b || !b.superview) return;
+        [UIView animateWithDuration:0.8 animations:^{ b.alpha = 0.0; }
+                         completion:^(BOOL d){
+            (void)d;
+            [b removeFromSuperview];
+            KovaOverlayViewController *strongVc = weakVc;
+            if (strongVc && strongVc.bannerView == b) {
+                strongVc.bannerView = nil;
+            }
+        }];
     });
 
     NSLog(@"[KovaHax][UI] booted — window level %.1f, scene=%@",
@@ -607,81 +613,85 @@
 @implementation KovaMetalView
 
 - (void)drawInMTKView:(MTKView *)view {
-    if (!self.ready || !self.queue || view.paused) return;
-    if ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground) return;
-    if (!ImGui::GetCurrentContext()) return;
-    if (view.bounds.size.width <= 0.0 || view.bounds.size.height <= 0.0 ||
-        view.drawableSize.width <= 0.0 || view.drawableSize.height <= 0.0) return;
+    @autoreleasepool {
+        if (!self.ready || !self.queue || view.paused) return;
+        if ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground) return;
+        if (!ImGui::GetCurrentContext()) return;
+        if (view.bounds.size.width <= 0.0 || view.bounds.size.height <= 0.0 ||
+            view.drawableSize.width <= 0.0 || view.drawableSize.height <= 0.0) return;
 
-    MTLRenderPassDescriptor *rpd = view.currentRenderPassDescriptor;
-    if (!rpd) return;
-    id<MTLTexture> colorTex = rpd.colorAttachments[0].texture;
-    if (!colorTex || colorTex.width == 0 || colorTex.height == 0 ||
-        colorTex.pixelFormat == MTLPixelFormatInvalid) return;
-    id<CAMetalDrawable> drawable = view.currentDrawable;
-    if (!drawable) return;
+        MTLRenderPassDescriptor *rpd = view.currentRenderPassDescriptor;
+        if (!rpd || !rpd.colorAttachments[0]) return;
+        id<MTLTexture> colorTex = rpd.colorAttachments[0].texture;
+        if (!colorTex || colorTex.width == 0 || colorTex.height == 0 ||
+            colorTex.pixelFormat == MTLPixelFormatInvalid) return;
 
-    id<MTLCommandBuffer> cb = [self.queue commandBuffer];
-    if (!cb) return;
-    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
-    if (!enc) return;
+        // Keep ImGui DisplaySize synced to the exact Metal attachment dimensions so
+        // MTLViewport and MTLScissorRect never exceed the render target on rotation/launch.
+        ImGuiIO &io = ImGui::GetIO();
+        io.DisplaySize = ImVec2((float)colorTex.width, (float)colorTex.height);
+        io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
 
-    // Keep ImGui DisplaySize synced to the exact Metal attachment dimensions so
-    // MTLViewport and MTLScissorRect never exceed the render target on rotation/launch.
-    ImGuiIO &io = ImGui::GetIO();
-    io.DisplaySize = ImVec2((float)colorTex.width, (float)colorTex.height);
-    io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+        ImGui_ImplMetal_NewFrame(rpd);
+        ImGui_ImplIOS_NewFrame();
+        ImGui::NewFrame();
 
-    ImGui_ImplMetal_NewFrame(rpd);
-    ImGui_ImplIOS_NewFrame();
-    ImGui::NewFrame();
+        // 120-frame (~2s) "KovaHax LOADED" banner (drawn into the foreground draw list so
+        // it shows over everything). Independent proof that Metal + ImGui works.
+        if (self.frameCount < 120) {
+            self.frameCount++;
+            ImDrawList *dl = ImGui::GetForegroundDrawList();
+            float s = (float)(self.uiScale > 0.0 ? self.uiScale : 1.0);
+            const char *msg = "KovaHax LOADED";
+            ImFont *hudFont = KovaFonts::SafeSemiBold();
+            ImVec2 ts = KovaFonts::MeasureText(hudFont, msg);
+            float padX = 24.0f * s;
+            float padY = 14.0f * s;
+            float dotGap = 12.0f * s;
+            float cx = io.DisplaySize.x * 0.5f;
+            float cy = io.DisplaySize.y * 0.5f;
+            float boxW = ts.x + padX * 2.0f + dotGap;
+            float boxH = ts.y + padY * 2.0f;
+            ImVec2 pMin(cx - boxW * 0.5f, cy - boxH * 0.5f);
+            ImVec2 pMax(cx + boxW * 0.5f, cy + boxH * 0.5f);
 
-    // 120-frame (~2s) "KovaHax LOADED" banner (drawn into the foreground draw list so
-    // it shows over everything). Independent proof that Metal + ImGui works.
-    if (self.frameCount < 120) {
-        self.frameCount++;
-        ImDrawList *dl = ImGui::GetForegroundDrawList();
-        float s = (float)(self.uiScale > 0.0 ? self.uiScale : 1.0);
-        const char *msg = "KovaHax LOADED";
-        ImVec2 ts = ImGui::CalcTextSize(msg);
-        float padX = 24.0f * s;
-        float padY = 14.0f * s;
-        float dotGap = 12.0f * s;
-        float cx = io.DisplaySize.x * 0.5f;
-        float cy = io.DisplaySize.y * 0.5f;
-        float boxW = ts.x + padX * 2.0f + dotGap;
-        float boxH = ts.y + padY * 2.0f;
-        ImVec2 pMin(cx - boxW * 0.5f, cy - boxH * 0.5f);
-        ImVec2 pMax(cx + boxW * 0.5f, cy + boxH * 0.5f);
+            dl->AddRectFilled(pMin, pMax, IM_COL32(20, 21, 25, 246), 14.0f * s, ImDrawFlags_RoundCornersAll);
+            dl->AddRect(pMin, pMax, IM_COL32(255, 87, 90, 166), 14.0f * s, ImDrawFlags_RoundCornersAll, 1.5f * s);
+            dl->AddCircleFilled(ImVec2(pMin.x + padX * 0.75f, cy), 6.0f * s, IM_COL32(255, 87, 90, 56), 16);
+            dl->AddCircleFilled(ImVec2(pMin.x + padX * 0.75f, cy), 4.0f * s, IM_COL32(255, 118, 121, 255), 16);
+            KovaFonts::DrawText(dl, hudFont, ImVec2(pMin.x + padX * 0.75f + dotGap, cy - ts.y * 0.5f),
+                                IM_COL32(243, 244, 246, 255), msg);
+        }
 
-        dl->AddRectFilled(pMin, pMax, IM_COL32(20, 21, 25, 246), 14.0f * s, ImDrawFlags_RoundCornersAll);
-        dl->AddRect(pMin, pMax, IM_COL32(255, 94, 98, 166), 14.0f * s, ImDrawFlags_RoundCornersAll, 1.5f * s);
-        dl->AddCircleFilled(ImVec2(pMin.x + padX * 0.75f, cy), 6.0f * s, IM_COL32(255, 94, 98, 56), 16);
-        dl->AddCircleFilled(ImVec2(pMin.x + padX * 0.75f, cy), 4.0f * s, IM_COL32(255, 122, 126, 255), 16);
-        dl->AddText(ImVec2(pMin.x + padX * 0.75f + dotGap, cy - ts.y * 0.5f),
-                    IM_COL32(243, 244, 246, 255), msg);
+        // Phase 2 + 3: ESP + aimbot FOV draw into background draw list, EVERY frame
+        // (regardless of menu visibility — game features run while menu is closed).
+        Unity::Init();  // idempotent; retries until codm image maps
+        ImDrawList *bg = ImGui::GetBackgroundDrawList();
+        ESP::Draw(bg, io.DisplaySize.x, io.DisplaySize.y);
+        Aimbot::Tick(bg, io.DisplaySize.x, io.DisplaySize.y);
+
+        if ([KovaOverlay shared].visible) {
+            SimpleMenu::Draw();
+        }
+
+        ImGui::Render();
+
+        id<CAMetalDrawable> drawable = view.currentDrawable;
+        if (!drawable) return;
+        id<MTLCommandBuffer> cb = [self.queue commandBuffer];
+        if (!cb) return;
+        id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+        if (!enc) return;
+
+        ImDrawData *drawData = ImGui::GetDrawData();
+        if (drawData && drawData->Valid && drawData->CmdListsCount > 0) {
+            ImGui_ImplMetal_RenderDrawData(drawData, cb, enc);
+        }
+
+        [enc endEncoding];
+        [cb presentDrawable:drawable];
+        [cb commit];
     }
-
-    // Phase 2 + 3: ESP + aimbot FOV draw into background draw list, EVERY frame
-    // (regardless of menu visibility — game features run while menu is closed).
-    Unity::Init();  // idempotent; retries until codm image maps
-    ImDrawList *bg = ImGui::GetBackgroundDrawList();
-    ESP::Draw(bg, io.DisplaySize.x, io.DisplaySize.y);
-    Aimbot::Tick(bg, io.DisplaySize.x, io.DisplaySize.y);
-
-    if ([KovaOverlay shared].visible) {
-        SimpleMenu::Draw();
-    }
-
-    ImGui::Render();
-    ImDrawData *drawData = ImGui::GetDrawData();
-    if (drawData && drawData->Valid) {
-        ImGui_ImplMetal_RenderDrawData(drawData, cb, enc);
-    }
-
-    [enc endEncoding];
-    [cb presentDrawable:drawable];
-    [cb commit];
 }
 
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {
