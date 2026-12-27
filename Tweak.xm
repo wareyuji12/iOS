@@ -9,6 +9,7 @@
 #import <pthread.h>
 #import <string.h>
 #import "Bypass.h"
+#import "KovaCrashLog.h"
 #import "UI/KovaOverlay.h"
 
 // Phase gating flags
@@ -103,6 +104,7 @@ static void KovaTick(const char* src) {
 __attribute__((constructor))
 static void KovaInit(void) {
     @autoreleasepool {
+        KovaCrashLog_Install();   // FIRST — catch everything that follows
         KovaLoadProof();
         KovaApplyPatches();
         NSLog(@"[KovaHax] scheduling init ticks (0.1s, 0.5s, 2.0s, 5.0s, 10.0s, notifications)");
