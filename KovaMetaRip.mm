@@ -12,9 +12,19 @@
 #import <UIKit/UIKit.h>
 #import "KovaMetaRip.h"
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
 #include <string.h>
 #include <stdlib.h>
+
+// <mach/mach_vm.h> is macOS-only; declare what we use.
+extern "C" {
+typedef uint64_t mach_vm_address_t;
+typedef uint64_t mach_vm_size_t;
+kern_return_t mach_vm_read_overwrite(vm_map_t, mach_vm_address_t, mach_vm_size_t,
+                                      mach_vm_address_t, mach_vm_size_t*);
+kern_return_t mach_vm_region(vm_map_t, mach_vm_address_t*, mach_vm_size_t*,
+                              vm_region_flavor_t, vm_region_info_t,
+                              mach_msg_type_number_t*, mach_port_t*);
+}
 
 static const uint32_t KOVA_IL2CPP_MAGIC = 0xFAB11BAF;  // AF 1B B1 FA (LE)
 
