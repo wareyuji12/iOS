@@ -25,8 +25,8 @@ KovaHax_FILES = Tweak.xm \
 	ImGui/imgui_impl_metal.mm \
 	ImGui/imgui_impl_ios.mm
 
-KovaHax_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -I. -IImGui -IUI -IGame -DIMGUI_DEFINE_MATH_OPERATORS -DKOVA_SAFE_MODE=0
-KovaHax_CCFLAGS = -std=c++17 -fobjc-arc -Wno-deprecated-declarations -I. -IImGui -IUI -IGame -DIMGUI_DEFINE_MATH_OPERATORS -DKOVA_SAFE_MODE=0
+KovaHax_CFLAGS = -fobjc-arc -fno-modules -Wno-deprecated-declarations -I. -IImGui -IUI -IGame -DIMGUI_DEFINE_MATH_OPERATORS -DKOVA_SAFE_MODE=0
+KovaHax_CCFLAGS = -std=c++17 -fobjc-arc -fno-modules -Wno-deprecated-declarations -I. -IImGui -IUI -IGame -DIMGUI_DEFINE_MATH_OPERATORS -DKOVA_SAFE_MODE=0
 KovaHax_FRAMEWORKS = UIKit Foundation QuartzCore Metal MetalKit
 
 include $(THEOS_MAKE_PATH)/tweak.mk
