@@ -346,7 +346,7 @@
     // Show without stealing keyWindow from the game
     w.hidden = NO;
     mv.ready = YES;
-    mv.paused = NO;
+    mv.paused = YES;        // STAY PAUSED until user taps KOVA (avoid Metal conflict w/ Unity)
     self.visible = NO;      // menu closed; banner+button still visible
     self.booted = YES;
 
@@ -364,7 +364,12 @@
 - (void)toggleMenu {
     self.visible = !self.visible;
     self.window.menuActive = self.visible;
-    NSLog(@"[KovaHax][UI] menu %s", self.visible ? "OPEN" : "CLOSED");
+    // Pause Metal rendering when menu is closed. Prevents our ImGui Metal
+    // encoder fighting CODM's Unity Metal encoder for GPU state.
+    if (self.view) self.view.paused = !self.visible;
+    NSLog(@"[KovaHax][UI] menu %s (metal %s)",
+          self.visible ? "OPEN" : "CLOSED",
+          self.visible ? "RUN" : "PAUSED");
 }
 
 - (void)onPan:(UIPanGestureRecognizer *)g {
@@ -384,8 +389,8 @@
     [g setTranslation:CGPointZero inView:v.superview];
 }
 
-- (void)show { self.visible = YES; self.window.menuActive = YES; }
-- (void)hide { self.visible = NO;  self.window.menuActive = NO; }
+- (void)show { self.visible = YES; self.window.menuActive = YES; if (self.view) self.view.paused = NO; }
+- (void)hide { self.visible = NO;  self.window.menuActive = NO;  if (self.view) self.view.paused = YES; }
 - (void)toggle { if (self.visible) [self hide]; else [self show]; }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other { (void)g; (void)other; return YES; }
