@@ -235,11 +235,11 @@
 
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     NSOperationQueue *mq = [NSOperationQueue mainQueue];
-    __weak typeof(self) weakSelf = self;
+    __unsafe_unretained typeof(self) weakSelf = self;
 
     void (^onSuspend)(NSNotification *) = ^(NSNotification *n) {
         (void)n;
-        __strong typeof(weakSelf) s = weakSelf;
+        typeof(weakSelf) s = weakSelf;
         if (!s) return;
         s.appSuspended = YES;
         ImGui_ImplIOS_ResetTouches();
@@ -247,7 +247,7 @@
     };
     void (^onResume)(NSNotification *) = ^(NSNotification *n) {
         (void)n;
-        __strong typeof(weakSelf) s = weakSelf;
+        typeof(weakSelf) s = weakSelf;
         if (!s) return;
         s.appSuspended = NO;
         [s attachSceneIfNeeded];
