@@ -85,7 +85,7 @@ bool BuildAtlas(ImGuiIO& io, float scale) {
     }
 
     if (!io.Fonts->Build() || !io.Fonts->IsBuilt()) {
-        NSLog(@"[KovaHax][UI] WARNING: Custom font atlas build failed — falling back to default font");
+        NSLog(@"[sys][UI] WARNING: Custom font atlas build failed — falling back to default font");
         io.Fonts->Clear();
         ImFontConfig defCfg;
         defCfg.SizePixels = roundf(14.0f * s);
@@ -116,7 +116,7 @@ bool BuildAtlas(ImGuiIO& io, float scale) {
     io.FontDefault = Regular;
     Loaded = allPrimaryLoaded;
 
-    NSLog(@"[KovaHax][UI] fonts built (scale=%.1f, atlas=%dx%d, custom=%@)",
+    NSLog(@"[sys][UI] fonts built (scale=%.1f, atlas=%dx%d, custom=%@)",
           s, io.Fonts->TexWidth, io.Fonts->TexHeight, Loaded ? @"YES" : @"PARTIAL");
     return Loaded;
 }

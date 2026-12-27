@@ -5,7 +5,7 @@ namespace Hacks {
     State state = {};
 
     void Init() {
-        NSLog(@"[KovaHax] Hacks::Init — ready for codm offsets");
+        NSLog(@"[sys] Hacks::Init — ready for codm offsets");
     }
 
     void Tick() {

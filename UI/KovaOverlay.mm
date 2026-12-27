@@ -224,7 +224,7 @@
                     self.view.contentScaleFactor = scene.screen.scale;
                     self.view.uiScale = scene.screen.scale;
                 }
-                NSLog(@"[KovaHax][UI] attached late UIWindowScene");
+                NSLog(@"[sys][UI] attached late UIWindowScene");
             }
         }
     }
@@ -273,23 +273,23 @@
 - (void)bootAllowingNoScene:(BOOL)allowNoScene {
     if (self.booted) {
         [self attachSceneIfNeeded];
-        NSLog(@"[KovaHax][UI] already booted");
+        NSLog(@"[sys][UI] already booted");
         return;
     }
     if (![NSThread isMainThread]) {
-        NSLog(@"[KovaHax][UI] not main thread, redispatching");
+        NSLog(@"[sys][UI] not main thread, redispatching");
         dispatch_async(dispatch_get_main_queue(), ^{ [self bootAllowingNoScene:allowNoScene]; });
         return;
     }
     if (![UIApplication sharedApplication]) {
-        NSLog(@"[KovaHax][UI] boot: UIApplication unavailable");
+        NSLog(@"[sys][UI] boot: UIApplication unavailable");
         return;
     }
 
     UIWindowScene *scene = [self activeScene];
     if (@available(iOS 13.0, *)) {
         if (!scene && !allowNoScene) {
-            NSLog(@"[KovaHax][UI] no UIWindowScene connected yet — waiting for scene activation");
+            NSLog(@"[sys][UI] no UIWindowScene connected yet — waiting for scene activation");
             return;
         }
     }
@@ -297,7 +297,7 @@
     // Phase 1.3: Metal device
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (!device) {
-        NSLog(@"[KovaHax][UI] FATAL: Metal unavailable — menu cannot render");
+        NSLog(@"[sys][UI] FATAL: Metal unavailable — menu cannot render");
         return;
     }
 
@@ -305,10 +305,10 @@
     CGFloat sscale = (scene ? scene.screen.scale : [UIScreen mainScreen].scale);
     if (sscale <= 0.0) sscale = 1.0;
     if (bounds.size.width <= 0.0 || bounds.size.height <= 0.0) {
-        NSLog(@"[KovaHax][UI] screen bounds zero — retrying later");
+        NSLog(@"[sys][UI] screen bounds zero — retrying later");
         return;
     }
-    NSLog(@"[KovaHax][UI] boot — screen %.0fx%.0f pt, scale %.1f", bounds.size.width, bounds.size.height, sscale);
+    NSLog(@"[sys][UI] boot — screen %.0fx%.0f pt, scale %.1f", bounds.size.width, bounds.size.height, sscale);
 
     // ------------------- ImGui init (BEFORE Metal view starts drawing) -------------------
     IMGUI_CHECKVERSION();
@@ -331,12 +331,12 @@
     io.FontGlobalScale = 1.0f;
 
     if (!ImGui_ImplMetal_Init(device)) {
-        NSLog(@"[KovaHax][UI] FATAL: ImGui_ImplMetal_Init failed");
+        NSLog(@"[sys][UI] FATAL: ImGui_ImplMetal_Init failed");
         ImGui::DestroyContext();
         return;
     }
 
-    NSLog(@"[KovaHax][UI] ImGui initialized (DisplaySize %.0fx%.0f px)",
+    NSLog(@"[sys][UI] ImGui initialized (DisplaySize %.0fx%.0f px)",
           io.DisplaySize.x, io.DisplaySize.y);
 
     // ------------------- Window + scene -------------------
@@ -345,12 +345,12 @@
         if (@available(iOS 13.0, *)) {
             w = [[KovaWindow alloc] initWithWindowScene:scene];
             w.frame = bounds;
-            NSLog(@"[KovaHax][UI] window attached to scene");
+            NSLog(@"[sys][UI] window attached to scene");
         }
     }
     if (!w) {
         w = [[KovaWindow alloc] initWithFrame:bounds];
-        NSLog(@"[KovaHax][UI] window created frame-only (no scene fallback)");
+        NSLog(@"[sys][UI] window created frame-only (no scene fallback)");
     }
     w.windowLevel = UIWindowLevelStatusBar + 100;
     w.backgroundColor = [UIColor clearColor];
@@ -451,7 +451,7 @@
     KovaMetalView *mv = [[KovaMetalView alloc] initWithFrame:vc.view.bounds device:device];
     mv.queue = [device newCommandQueue];
     if (!mv.queue) {
-        NSLog(@"[KovaHax][UI] FATAL: Metal command queue unavailable");
+        NSLog(@"[sys][UI] FATAL: Metal command queue unavailable");
         ImGui_ImplMetal_Shutdown();
         ImGui::DestroyContext();
         return;
@@ -513,7 +513,7 @@
         }];
     });
 
-    NSLog(@"[KovaHax][UI] booted — window level %.1f, scene=%@",
+    NSLog(@"[sys][UI] booted — window level %.1f, scene=%@",
           w.windowLevel, scene ? @"YES" : @"NO");
 }
 
@@ -570,7 +570,7 @@
 - (void)toggleMenu {
     self.visible = !self.visible;
     [self syncOverlayState];
-    NSLog(@"[KovaHax][UI] menu %s (metal %s)",
+    NSLog(@"[sys][UI] menu %s (metal %s)",
           self.visible ? "OPEN" : "CLOSED",
           (self.view && !self.view.paused) ? "RUN" : "PAUSED");
 }

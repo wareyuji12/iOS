@@ -31,14 +31,14 @@ static bool TryResolveImage() {
         leaf = leaf ? leaf + 1 : name;
         if (strcmp(leaf, Offsets::kCodmImageLeaf) == 0) {
             s_codmBase = (uintptr_t)_dyld_get_image_header(i);
-            NSLog(@"[KovaHax][Unity] codm image resolved: base=%p", (void*)s_codmBase);
+            NSLog(@"[sys][Unity] codm image resolved: base=%p", (void*)s_codmBase);
             // Open with dlopen so dlsym can look up symbols
             s_codmHandle = dlopen(name, RTLD_NOW | RTLD_NOLOAD);
             if (!s_codmHandle) {
                 s_codmHandle = dlopen(nullptr, RTLD_NOW | RTLD_NOLOAD);
             }
             if (!s_codmHandle) {
-                NSLog(@"[KovaHax][Unity] dlopen RTLD_NOLOAD failed; trying RTLD_LAZY");
+                NSLog(@"[sys][Unity] dlopen RTLD_NOLOAD failed; trying RTLD_LAZY");
                 s_codmHandle = dlopen(name, RTLD_LAZY);
             }
             return true;
@@ -50,7 +50,7 @@ static bool TryResolveImage() {
 #define RESOLVE(name) do { \
     if (!p_##name) { \
         p_##name = (decltype(p_##name))dlsym(s_codmHandle, #name); \
-        if (!p_##name) NSLog(@"[KovaHax][Unity] missing symbol: %s", #name); \
+        if (!p_##name) NSLog(@"[sys][Unity] missing symbol: %s", #name); \
     } \
 } while (0)
 
@@ -61,14 +61,14 @@ bool Init() {
     if (!TryResolveImage()) {
         static bool s_loggedMissing = false;
         if (!s_loggedMissing) {
-            NSLog(@"[KovaHax][Unity] codm image not yet mapped");
+            NSLog(@"[sys][Unity] codm image not yet mapped");
             s_loggedMissing = true;
         }
         s_initCalled = false;  // allow retry
         return false;
     }
     if (!s_codmHandle) {
-        NSLog(@"[KovaHax][Unity] codm dlopen failed — IL2CPP symbol resolution unavailable");
+        NSLog(@"[sys][Unity] codm dlopen failed — IL2CPP symbol resolution unavailable");
         s_ready = false;
         return false;
     }
@@ -89,7 +89,7 @@ bool Init() {
     }
 
     s_ready = (p_il2cpp_domain_get != nullptr);
-    NSLog(@"[KovaHax][Unity] Init done — ready=%d  (symbol strip=%@)",
+    NSLog(@"[sys][Unity] Init done — ready=%d  (symbol strip=%@)",
           s_ready, s_ready ? @"no" : @"YES — will need static offsets");
     return s_ready;
 }

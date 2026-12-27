@@ -34,6 +34,10 @@
 #import <sys/sysctl.h>
 #import <sys/stat.h>
 #import <unistd.h>
+#import <errno.h>
+#import <stdarg.h>
+#import <stdio.h>
+#import <fcntl.h>
 
 #ifndef INDIRECT_SYMBOL_LOCAL
 #define INDIRECT_SYMBOL_LOCAL 0x80000000u
@@ -91,6 +95,38 @@ KOVA_FWD(stat,        int, const char*, struct stat*)
 KOVA_FWD(dlopen,      void*, const char*, int)
 KOVA_FWD(dladdr,      int, const void*, Dl_info*)
 KOVA_FWD(proc_regionfilename, int, int, uint64_t, void*, uint32_t)
+KOVA_FWD(fopen,       FILE*, const char*, const char*)
+KOVA_FWD(open,        int, const char*, int, ...)
+
+// ============================================================================
+// CLOAK TOKENS — any path / symbol / dylib name containing these is hidden.
+// Cover the install_name, the dylib file, the overlay bundle, old names, etc.
+// ============================================================================
+static inline bool KovaIsCloakedPath(const char* s) {
+    if (!s) return false;
+    if (strstr(s, "KovaHax"))    return true;
+    if (strstr(s, "kovahax"))    return true;
+    if (strstr(s, "Kova"))       return true;
+    if (strstr(s, "Substrate"))  return true;
+    if (strstr(s, "MobileSubstrate")) return true;
+    if (strstr(s, "Cycript"))    return true;
+    return false;
+}
+
+// Map (image_count) → (cloaked_count) and (visible_index) → (real_index).
+// We compute these lazily per call because the loaded set can change (lazy
+// dlopens from the game). Writing to a cache would be race-prone.
+static uint32_t KovaCloakRealIndexForVisible(uint32_t visible) {
+    uint32_t total = _dyld_image_count();
+    uint32_t v = 0;
+    for (uint32_t i = 0; i < total; i++) {
+        const char* n = _dyld_get_image_name(i);
+        if (n && KovaIsCloakedPath(n)) continue;
+        if (v == visible) return i;
+        v++;
+    }
+    return total;  // out of range
+}
 
 // ============================================================================
 // STUBS — forward real call, scrub ONLY the detection signal.
@@ -184,17 +220,69 @@ static int Kova_dladdr_clean(const void* addr, Dl_info* info) {
     return r;
 }
 
-// proc_regionfilename: hide KovaHax dylib path from region walks.
+// proc_regionfilename: hide our dylib path from region walks.
 static int Kova_proc_regionfilename_blind(int pid, uint64_t address,
                                           void* buffer, uint32_t buffersize) {
     proc_regionfilename_t real = KovaResolve_proc_regionfilename();
     int r = real ? real(pid, address, buffer, buffersize)
                  : proc_regionfilename(pid, address, buffer, buffersize);
-    if (r > 0 && buffer && strstr((const char*)buffer, "KovaHax")) {
+    if (r > 0 && buffer && KovaIsCloakedPath((const char*)buffer)) {
         if (buffersize > 0) ((char*)buffer)[0] = 0;
         return 0;
     }
     return r;
+}
+
+// fopen: refuse to open our dylib / Substrate files.
+static FILE* Kova_fopen_clean(const char* path, const char* mode) {
+    if (KovaIsCloakedPath(path)) { errno = ENOENT; return NULL; }
+    fopen_t real = KovaResolve_fopen();
+    return real ? real(path, mode) : fopen(path, mode);
+}
+
+// open: same.
+static int Kova_open_clean(const char* path, int flags, ...) {
+    if (KovaIsCloakedPath(path)) { errno = ENOENT; return -1; }
+    mode_t m = 0;
+    if (flags & O_CREAT) {
+        va_list ap; va_start(ap, flags);
+        m = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    // open is variadic — use the resolved real pointer which handles this.
+    open_t real = KovaResolve_open();
+    return real ? real(path, flags, m) : open(path, flags, m);
+}
+
+// ============================================================================
+// DYLD CLOAK — hide our image from image enumeration.
+// ============================================================================
+static uint32_t Kova_dyld_image_count_cloaked(void) {
+    uint32_t total = _dyld_image_count();
+    uint32_t hidden = 0;
+    for (uint32_t i = 0; i < total; i++) {
+        const char* n = _dyld_get_image_name(i);
+        if (n && KovaIsCloakedPath(n)) hidden++;
+    }
+    return total - hidden;
+}
+
+static const char* Kova_dyld_get_image_name_cloaked(uint32_t idx) {
+    uint32_t real = KovaCloakRealIndexForVisible(idx);
+    if (real >= _dyld_image_count()) return NULL;
+    return _dyld_get_image_name(real);
+}
+
+static const struct mach_header* Kova_dyld_get_image_header_cloaked(uint32_t idx) {
+    uint32_t real = KovaCloakRealIndexForVisible(idx);
+    if (real >= _dyld_image_count()) return NULL;
+    return _dyld_get_image_header(real);
+}
+
+static intptr_t Kova_dyld_get_image_vmaddr_slide_cloaked(uint32_t idx) {
+    uint32_t real = KovaCloakRealIndexForVisible(idx);
+    if (real >= _dyld_image_count()) return 0;
+    return _dyld_get_image_vmaddr_slide(real);
 }
 
 // ============================================================================
@@ -343,21 +431,33 @@ inline void InitializeProtection() {
     (void)KovaResolve_dlopen();
     (void)KovaResolve_dladdr();
     (void)KovaResolve_proc_regionfilename();
+    (void)KovaResolve_fopen();
+    (void)KovaResolve_open();
 
     struct { const char* sym; void* stub; const char* tag; } kImports[] = {
-        { "_sysctl",                  (void*)Kova_sysctl_noop,               "sysctl"              },
-        { "_sysctlbyname",            (void*)Kova_sysctlbyname_noop,         "sysctlbyname"        },
-        { "_task_get_special_port",   (void*)Kova_task_get_special_port_noop,"task_get_special_port"},
-        { "_readlink",                (void*)Kova_readlink_blind,            "readlink"            },
-        { "_access",                  (void*)Kova_access_blind,              "access"              },
-        { "_stat",                    (void*)Kova_stat_blind,                "stat"                },
-        { "_dlopen",                  (void*)Kova_dlopen_clean,              "dlopen"              },
-        { "_dladdr",                  (void*)Kova_dladdr_clean,              "dladdr"              },
-        { "_proc_regionfilename",     (void*)Kova_proc_regionfilename_blind, "proc_regionfilename" },
+        // anti-debug
+        { "_sysctl",                       (void*)Kova_sysctl_noop,                     "sysctl"              },
+        { "_sysctlbyname",                 (void*)Kova_sysctlbyname_noop,               "sysctlbyname"        },
+        { "_task_get_special_port",        (void*)Kova_task_get_special_port_noop,      "task_get_special_port"},
+        // JB / tweak file detection
+        { "_readlink",                     (void*)Kova_readlink_blind,                  "readlink"            },
+        { "_access",                       (void*)Kova_access_blind,                    "access"              },
+        { "_stat",                         (void*)Kova_stat_blind,                      "stat"                },
+        { "_fopen",                        (void*)Kova_fopen_clean,                     "fopen"               },
+        { "_open",                         (void*)Kova_open_clean,                      "open"                },
+        // dlopen / dladdr / dlsym
+        { "_dlopen",                       (void*)Kova_dlopen_clean,                    "dlopen"              },
+        { "_dladdr",                       (void*)Kova_dladdr_clean,                    "dladdr"              },
+        { "_proc_regionfilename",          (void*)Kova_proc_regionfilename_blind,       "proc_regionfilename" },
+        // dyld enumeration cloak — HIDE our dylib from image walks
+        { "__dyld_image_count",            (void*)Kova_dyld_image_count_cloaked,        "dyld_image_count"    },
+        { "__dyld_get_image_name",         (void*)Kova_dyld_get_image_name_cloaked,     "dyld_get_image_name" },
+        { "__dyld_get_image_header",       (void*)Kova_dyld_get_image_header_cloaked,   "dyld_get_image_header"},
+        { "__dyld_get_image_vmaddr_slide", (void*)Kova_dyld_get_image_vmaddr_slide_cloaked,"dyld_get_image_vmaddr_slide"},
     };
     const int nImports = (int)(sizeof(kImports) / sizeof(kImports[0]));
 
-    NSLog(@"[KovaHax][AC] === fishhook anogs (%d libc symbols) ===", nImports);
+    NSLog(@"[sys][AC] === fishhook anogs (%d libc symbols) ===", nImports);
 
     int hooks = 0;
     int totalSlots = 0;
@@ -366,9 +466,9 @@ inline void InitializeProtection() {
         if (n > 0) {
             hooks++;
             totalSlots += n;
-            NSLog(@"[KovaHax][OK]   %-24s  %d slot(s)", kImports[i].tag, n);
+            NSLog(@"[sys][OK]   %-24s  %d slot(s)", kImports[i].tag, n);
         } else {
-            NSLog(@"[KovaHax][MISS] %-24s  not bound in anogs", kImports[i].tag);
+            NSLog(@"[sys][MISS] %-24s  not bound in anogs", kImports[i].tag);
         }
     }
 
@@ -376,11 +476,11 @@ inline void InitializeProtection() {
     __atomic_store_n(&gKovaPatchesApplied, totalSlots, __ATOMIC_RELEASE);
     bool active = (hooks >= 4);
     __atomic_store_n(&gKovaBypassActive, active, __ATOMIC_RELEASE);
-    NSLog(@"[KovaHax][AC] ============================================");
-    NSLog(@"[KovaHax][AC] BYPASS %s — %d/%d imports hooked, %d slot(s)",
+    NSLog(@"[sys][AC] ============================================");
+    NSLog(@"[sys][AC] BYPASS %s — %d/%d imports hooked, %d slot(s)",
           active ? "ACTIVE" : "DEGRADED", hooks, nImports, totalSlots);
-    NSLog(@"[KovaHax][AC] mode: fishhook (raw ptr, forward-real, no PAC, no AnoSDK)");
-    NSLog(@"[KovaHax][AC] ============================================");
+    NSLog(@"[sys][AC] mode: fishhook (raw ptr, forward-real, no PAC, no AnoSDK)");
+    NSLog(@"[sys][AC] ============================================");
 }
 
 // Tweak.xm uses this.

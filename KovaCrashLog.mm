@@ -279,7 +279,7 @@ static void KovaLog_ReplayPreviousSession(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         // Copy to clipboard
         [UIPasteboard generalPasteboard].string = content;
-        NSLog(@"[KovaHax] previous-session log copied to clipboard (%lu chars)",
+        NSLog(@"[sys] previous-session log copied to clipboard (%lu chars)",
               (unsigned long)content.length);
 
         // Alert so user knows there's something to paste
@@ -346,5 +346,5 @@ void KovaCrashLog_Install(void) {
         KovaLog_ReplayPreviousSession();
     });
 
-    NSLog(@"[KovaHax] crash logger installed, writing to %s", sLogPath);
+    NSLog(@"[sys] crash logger installed, writing to %s", sLogPath);
 }
