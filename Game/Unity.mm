@@ -56,7 +56,11 @@ bool Init() {
     s_initCalled = true;
 
     if (!TryResolveImage()) {
-        NSLog(@"[KovaHax][Unity] codm image not yet mapped");
+        static bool s_loggedMissing = false;
+        if (!s_loggedMissing) {
+            NSLog(@"[KovaHax][Unity] codm image not yet mapped");
+            s_loggedMissing = true;
+        }
         s_initCalled = false;  // allow retry
         return false;
     }

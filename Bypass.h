@@ -23,33 +23,15 @@ extern bool gKovaBypassActive;
 #endif
 
 // ---------------------------------------------------------------------------
-// Replacement stubs — every anogs crash/detection path lands here.
-// Signatures match the libc originals so calling convention is safe.
+// Replacement stubs — anogs anti-debug / anti-hook / detection paths.
+// Signatures match the libc/Mach originals so calling convention is safe.
 // ---------------------------------------------------------------------------
-
-// crash prevention
-static int  Kova_kill_noop(pid_t pid, int sig)              { (void)pid; (void)sig; return 0; }
-static void Kova_exit_noop(int status)                      { (void)status; }
-static void Kova_abort_noop(void)                           { }
-static void Kova_stack_chk_fail_noop(void)                  { }
-static void Kova_cxa_guard_abort_noop(void* guard)          { (void)guard; }
-static void Kova_assert_rtn_noop(const char* func, const char* file,
-                                  int line, const char* msg) {
-    (void)func; (void)file; (void)line; (void)msg;
-}
-
-// memcpy_chk: do the copy but skip overflow abort
-static void* Kova_memcpy_chk_passthru(void* dst, const void* src,
-                                       size_t len, size_t dstlen) {
-    (void)dstlen;
-    return memcpy(dst, src, len);
-}
 
 // anti-debug: return clean task_info (no debugger)
 static kern_return_t Kova_task_info_clean(mach_port_t task, task_flavor_t flavor,
                                            task_info_t out, mach_msg_type_number_t* cnt) {
     (void)task; (void)flavor;
-    if (out && cnt && *cnt >= 4) memset(out, 0, (*cnt) * sizeof(integer_t));
+    if (out && cnt && *cnt > 0) memset(out, 0, (*cnt) * sizeof(integer_t));
     return KERN_SUCCESS;
 }
 
@@ -67,9 +49,11 @@ static int Kova_sysctl_noop(int* name, u_int namelen, void* oldp,
     if (name && namelen >= 4 && name[0] == CTL_KERN && name[1] == KERN_PROC
         && name[2] == KERN_PROC_PID) {
         if (oldp && oldlenp && *oldlenp >= sizeof(struct kinfo_proc)) {
-            struct kinfo_proc* kp = (struct kinfo_proc*)oldp;
             int ret = sysctl(name, namelen, oldp, oldlenp, newp, newlen);
-            kp->kp_proc.p_flag &= ~P_TRACED;
+            if (ret == 0 && *oldlenp >= sizeof(struct kinfo_proc)) {
+                struct kinfo_proc* kp = (struct kinfo_proc*)oldp;
+                kp->kp_proc.p_flag &= ~P_TRACED;
+            }
             return ret;
         }
     }
@@ -121,11 +105,64 @@ static int Kova_AnoSDK_Recv_Noop(const void* data, int len) {
 }
 
 // ---------------------------------------------------------------------------
+// Safe __DATA pointer write — checks VM_PROT_WRITE via vm_region_64 so we
+// never fault on read-only __DATA_CONST pages and never call vm_protect.
+// ---------------------------------------------------------------------------
+static bool KovaWriteSlot(void** slot, void* val, int* outSkippedReadOnly) {
+    if (!slot) return false;
+    vm_address_t regionAddr = (vm_address_t)slot;
+    vm_size_t regionSize = 0;
+    vm_region_basic_info_data_64_t info{};
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t objName = MACH_PORT_NULL;
+    kern_return_t kr = vm_region_64(mach_task_self(), &regionAddr, &regionSize,
+                                    VM_REGION_BASIC_INFO_64,
+                                    (vm_region_info_t)&info, &count, &objName);
+    if (objName != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), objName);
+
+    if (kr != KERN_SUCCESS ||
+        (vm_address_t)slot < regionAddr ||
+        ((vm_address_t)slot + sizeof(void*)) > (regionAddr + regionSize) ||
+        !(info.protection & VM_PROT_WRITE)) {
+        if (outSkippedReadOnly) (*outSkippedReadOnly)++;
+        return false;
+    }
+    *slot = val;
+    return true;
+}
+
+static const void* KovaSelfImageBase() {
+    static const void* sSelfBase = NULL;
+    if (!sSelfBase) {
+        Dl_info info{};
+        if (dladdr((const void*)&KovaSelfImageBase, &info)) {
+            sSelfBase = info.dli_fbase;
+        }
+    }
+    return sSelfBase;
+}
+
+static bool KovaIsImageMapped(const char* imageName) {
+    if (!imageName) return false;
+    uint32_t n = _dyld_image_count();
+    for (uint32_t i = 0; i < n; i++) {
+        const char* name = _dyld_get_image_name(i);
+        if (!name) continue;
+        const char* base = strrchr(name, '/');
+        base = base ? base + 1 : name;
+        if (strcmp(base, imageName) == 0) return true;
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------
 // Rebind one import in a specific Mach-O image's __la_symbol_ptr + __got.
-// Writes ONLY to __DATA — zero __TEXT modification.
+// Writes ONLY to writable __DATA pages — zero __TEXT / vm_protect.
 // ---------------------------------------------------------------------------
 static int KovaRebindInImage(const struct mach_header_64* hdr, intptr_t slide,
-                              const char* symName, void* replacement) {
+                              const char* symName, void* replacement,
+                              int* outSkippedReadOnly = NULL) {
+    if (!hdr || hdr->magic != MH_MAGIC_64 || !symName) return 0;
     int count = 0;
     const struct load_command* lc =
         (const struct load_command*)((const uint8_t*)hdr + sizeof(struct mach_header_64));
@@ -146,15 +183,18 @@ static int KovaRebindInImage(const struct mach_header_64* hdr, intptr_t slide,
             if (strcmp(seg->segname, "__LINKEDIT") == 0) {
                 linkedit_base = (uintptr_t)(seg->vmaddr + slide - seg->fileoff);
             }
-            const struct section_64* sec = (const struct section_64*)(seg + 1);
-            for (uint32_t s = 0; s < seg->nsects && nSections < 8; s++) {
-                uint8_t type = sec[s].flags & SECTION_TYPE;
-                if (type == S_LAZY_SYMBOL_POINTERS ||
-                    type == S_NON_LAZY_SYMBOL_POINTERS) {
-                    sections[nSections].va        = sec[s].addr + slide;
-                    sections[nSections].size      = sec[s].size;
-                    sections[nSections].reserved1 = sec[s].reserved1;
-                    nSections++;
+            if (strcmp(seg->segname, "__DATA") == 0 ||
+                strcmp(seg->segname, "__DATA_CONST") == 0) {
+                const struct section_64* sec = (const struct section_64*)(seg + 1);
+                for (uint32_t s = 0; s < seg->nsects && nSections < 8; s++) {
+                    uint8_t type = sec[s].flags & SECTION_TYPE;
+                    if (type == S_LAZY_SYMBOL_POINTERS ||
+                        type == S_NON_LAZY_SYMBOL_POINTERS) {
+                        sections[nSections].va        = sec[s].addr + slide;
+                        sections[nSections].size      = sec[s].size;
+                        sections[nSections].reserved1 = sec[s].reserved1;
+                        nSections++;
+                    }
                 }
             }
         }
@@ -179,8 +219,9 @@ static int KovaRebindInImage(const struct mach_header_64* hdr, intptr_t slide,
             if (syms[symIdx].n_un.n_strx >= symtab->strsize) continue;
             const char* name = strs + syms[symIdx].n_un.n_strx;
             if (strcmp(name, symName) == 0) {
-                ptrs[j] = replacement;
-                count++;
+                if (KovaWriteSlot(&ptrs[j], replacement, outSkippedReadOnly)) {
+                    count++;
+                }
             }
         }
     }
@@ -190,7 +231,8 @@ static int KovaRebindInImage(const struct mach_header_64* hdr, intptr_t slide,
 // ---------------------------------------------------------------------------
 // Rebind a symbol across a specific image (by name).
 // ---------------------------------------------------------------------------
-static int KovaRebindImport(const char* imageName, const char* symName, void* replacement) {
+static int KovaRebindImport(const char* imageName, const char* symName, void* replacement,
+                            int* outSkippedReadOnly = NULL) {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const char* name = _dyld_get_image_name(i);
         if (!name) continue;
@@ -203,7 +245,7 @@ static int KovaRebindImport(const char* imageName, const char* symName, void* re
         intptr_t slide = _dyld_get_image_vmaddr_slide(i);
 
         int n = KovaRebindInImage((const struct mach_header_64*)mh, slide,
-                                   symName, replacement);
+                                   symName, replacement, outSkippedReadOnly);
         if (n > 0) {
             NSLog(@"[KovaHax][HOOK] %-30s  in %-20s  %d slot(s)", symName, imageName, n);
         }
@@ -213,13 +255,15 @@ static int KovaRebindImport(const char* imageName, const char* symName, void* re
 }
 
 // ---------------------------------------------------------------------------
-// Rebind a symbol across ALL loaded images.
+// Rebind a symbol across ALL non-cache, non-self loaded images.
 // ---------------------------------------------------------------------------
 static int KovaRebindGlobal(const char* symName, void* replacement) {
     int total = 0;
+    const void* selfBase = KovaSelfImageBase();
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const struct mach_header* mh = _dyld_get_image_header(i);
         if (!mh || mh->magic != MH_MAGIC_64) continue;
+        if (selfBase && (const void*)mh == selfBase) continue;  // never hook our own dlsym stub
         // Skip dyld shared cache system frameworks (MH_DYLIB_IN_CACHE = 0x80000000)
         if (mh->flags & 0x80000000u) continue;
         intptr_t slide = _dyld_get_image_vmaddr_slide(i);
@@ -268,58 +312,60 @@ static void* Kova_dlsym_hook(void* handle, const char* symbol) {
 }
 
 // ---------------------------------------------------------------------------
-// Entry: InitializeProtection
-// Two stages, all __DATA writes. No __TEXT modification.
+// Entry: InitializeEarlyDlsymHook + InitializeProtection
+// All __DATA writes. No __TEXT modification, no vm_protect.
 // ---------------------------------------------------------------------------
+inline int InitializeEarlyDlsymHook() {
+    if (!sOriginal_dlsym) {
+        void* realDlsym = dlsym(RTLD_DEFAULT, "dlsym");
+        sOriginal_dlsym = realDlsym ? (void*(*)(void*, const char*))realDlsym : dlsym;
+    }
+    return KovaRebindGlobal("_dlsym", (void*)Kova_dlsym_hook);
+}
+
 inline void InitializeProtection() {
     int hooks = 0;
+    int skippedReadOnly = 0;
     int dlsymHooked = 0;
     gKovaBypassActive = false;
 
-    // === STAGE 1: rebind libc imports in anogs ==============================
+    // === STAGE 1: rebind libc/Mach detection imports in anogs ================
     NSLog(@"[KovaHax][AC] === STAGE 1: __la_symbol_ptr + __got rebind ===");
 
     struct { const char* sym; void* stub; const char* tag; } kImports[] = {
-        { "_kill",                    (void*)Kova_kill_noop,              "kill"              },
-        { "_exit",                    (void*)Kova_exit_noop,              "exit"              },
-        { "_abort",                   (void*)Kova_abort_noop,             "abort"             },
-        { "___stack_chk_fail",        (void*)Kova_stack_chk_fail_noop,    "stack_chk_fail"    },
-        { "___assert_rtn",            (void*)Kova_assert_rtn_noop,        "assert_rtn"        },
-        { "___cxa_guard_abort",       (void*)Kova_cxa_guard_abort_noop,   "cxa_guard_abort"   },
-        { "___memcpy_chk",            (void*)Kova_memcpy_chk_passthru,    "memcpy_chk"        },
-        { "_sysctl",                  (void*)Kova_sysctl_noop,            "sysctl"            },
-        { "_sysctlbyname",            (void*)Kova_sysctlbyname_noop,      "sysctlbyname"      },
-        { "_task_info",               (void*)Kova_task_info_clean,        "task_info"         },
-        { "_mach_vm_region_recurse",  (void*)Kova_vm_region_recurse_blind,"vm_region_recurse" },
-        { "_syscall",                 (void*)Kova_syscall_noop,           "syscall"           },
-        { "_readlink",                (void*)Kova_readlink_blind,         "readlink"          },
+        { "_sysctl",                  (void*)Kova_sysctl_noop,              "sysctl"                },
+        { "_sysctlbyname",            (void*)Kova_sysctlbyname_noop,        "sysctlbyname"          },
+        { "_task_info",               (void*)Kova_task_info_clean,          "task_info"             },
+        { "_mach_vm_region_recurse",  (void*)Kova_vm_region_recurse_blind,  "vm_region_recurse"     },
+        { "_syscall",                 (void*)Kova_syscall_noop,             "syscall"               },
+        { "_readlink",                (void*)Kova_readlink_blind,           "readlink"              },
         { "_task_get_special_port",   (void*)Kova_task_get_special_port_noop,"task_get_special_port"},
-        { "_thread_get_state",        (void*)Kova_thread_get_state_noop,  "thread_get_state"  },
-        { "_csops",                   (void*)Kova_csops_noop,             "csops"             },
+        { "_thread_get_state",        (void*)Kova_thread_get_state_noop,    "thread_get_state"      },
+        { "_csops",                   (void*)Kova_csops_noop,               "csops"                 },
     };
     int nImports = sizeof(kImports) / sizeof(kImports[0]);
 
     for (int i = 0; i < nImports; i++) {
-        int n = KovaRebindImport("anogs", kImports[i].sym, kImports[i].stub);
+        int ro = 0;
+        int n = KovaRebindImport("anogs", kImports[i].sym, kImports[i].stub, &ro);
+        skippedReadOnly += ro;
         if (n > 0) {
             hooks++;
             NSLog(@"[KovaHax][OK]   %-24s  %d slot(s)", kImports[i].tag, n);
+        } else if (ro > 0) {
+            NSLog(@"[KovaHax][RO]   %-24s  %d read-only slot(s) skipped", kImports[i].tag, ro);
         } else {
             NSLog(@"[KovaHax][MISS] %-24s  not in anogs", kImports[i].tag);
         }
     }
 
     gKovaHooksInstalled = hooks;
-    NSLog(@"[KovaHax][AC] stage1: %d/%d imports hooked", hooks, nImports);
+    NSLog(@"[KovaHax][AC] stage1: %d/%d imports hooked (ro skipped: %d)", hooks, nImports, skippedReadOnly);
 
     // === STAGE 2: intercept AnoSDK export resolution ========================
     NSLog(@"[KovaHax][AC] === STAGE 2: dlsym hook + global AnoSDK rebind ===");
 
-    // 2a: save original dlsym before we hook it
-    sOriginal_dlsym = dlsym;
-
-    // 2b: hook dlsym in ALL loaded images so future resolutions hit our filter
-    dlsymHooked = KovaRebindGlobal("_dlsym", (void*)Kova_dlsym_hook);
+    dlsymHooked = InitializeEarlyDlsymHook();
     NSLog(@"[KovaHax][AC] dlsym hooked in %d image slot(s)", dlsymHooked);
 
     // 2c: scan all images for already-resolved AnoSDK pointers and replace
@@ -334,11 +380,11 @@ inline void InitializeProtection() {
 
     // === SUMMARY ============================================================
     gKovaPatchesApplied = hooks + (dlsymHooked > 0 ? 1 : 0) + alreadyResolved;
-    gKovaBypassActive = (hooks >= 4);
+    gKovaBypassActive = (hooks >= 4 || dlsymHooked > 0);
     NSLog(@"[KovaHax][AC] ============================================");
     NSLog(@"[KovaHax][AC] BYPASS %s — hooks:%d  dlsym:%d  sdk:%d",
           gKovaBypassActive ? "ACTIVE" : "DEGRADED",
           hooks, dlsymHooked, alreadyResolved);
-    NSLog(@"[KovaHax][AC] mode: __DATA only (direct write, no mprotect)");
+    NSLog(@"[KovaHax][AC] mode: __DATA direct write (no vm_protect)");
     NSLog(@"[KovaHax][AC] ============================================");
 }

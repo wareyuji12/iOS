@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <unistd.h>
 #include <sys/mman.h>
+#include <mach/mach.h>
 #include <mach/vm_map.h>
 #include <libkern/OSCacheControl.h>
 
@@ -44,11 +45,48 @@ int setAddressProtection(void* address, size_t length, int protection) {
 }
 
 bool memWrite(void* dest, const void* src, size_t size) {
-    // Make page RWX, write, restore RX
+    if (!dest || !src || size == 0) return false;
+
+    vm_address_t regionAddr = (vm_address_t)dest;
+    vm_size_t regionSize = 0;
+    vm_region_basic_info_data_64_t info{};
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t objName = MACH_PORT_NULL;
+    kern_return_t rkr = vm_region_64(mach_task_self(), &regionAddr, &regionSize,
+                                     VM_REGION_BASIC_INFO_64,
+                                     (vm_region_info_t)&info, &count, &objName);
+    if (objName != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), objName);
+
+    // If the target range already has write permission (e.g. __DATA / __la_symbol_ptr),
+    // write directly without stripping PROT_WRITE or adding PROT_EXEC.
+    if (rkr == KERN_SUCCESS &&
+        (vm_address_t)dest >= regionAddr &&
+        ((vm_address_t)dest + size) <= (regionAddr + regionSize) &&
+        (info.protection & VM_PROT_WRITE)) {
+        memcpy(dest, src, size);
+        return true;
+    }
+
+    bool wasExec = (rkr == KERN_SUCCESS) && ((info.protection & VM_PROT_EXECUTE) != 0);
+    vm_prot_t origProt = (rkr == KERN_SUCCESS) ? info.protection : (VM_PROT_READ | VM_PROT_EXECUTE);
+
+    if (!wasExec) {
+        // Read-only data page (e.g. __DATA_CONST / __got): never request PROT_EXEC.
+        if (setAddressProtection(dest, size, PROT_READ | PROT_WRITE) != 0) {
+            kern_return_t kr = vm_protect(mach_task_self(), (vm_address_t)dest, size, false,
+                                          VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+            if (kr != KERN_SUCCESS) return false;
+        }
+        memcpy(dest, src, size);
+        int restoreProt = ((origProt & VM_PROT_READ) ? PROT_READ : 0) |
+                          ((origProt & VM_PROT_WRITE) ? PROT_WRITE : 0);
+        if (restoreProt != 0) setAddressProtection(dest, size, restoreProt);
+        return true;
+    }
+
+    // Code page fallback: make RWX, write, invalidate icache, restore RX.
     if (setAddressProtection(dest, size, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
-        // vm_protect fallback via Mach API
-        vm_address_t addr = (vm_address_t)dest;
-        kern_return_t kr = vm_protect(mach_task_self(), addr, size, false,
+        kern_return_t kr = vm_protect(mach_task_self(), (vm_address_t)dest, size, false,
                                       VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
         if (kr != KERN_SUCCESS) return false;
     }

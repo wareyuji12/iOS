@@ -54,7 +54,13 @@ static __weak UIView* g_view = nil;
 
 - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
     (void)event;
-    if (self.activeTouch) return;
+    if (self.activeTouch) {
+        if (self.activeTouch.phase == UITouchPhaseEnded || self.activeTouch.phase == UITouchPhaseCancelled) {
+            self.activeTouch = nil;
+        } else {
+            return;
+        }
+    }
     UITouch* t = [touches anyObject];
     if (!t) return;
     self.activeTouch = t;
@@ -91,12 +97,12 @@ static __weak UIView* g_view = nil;
 @end
 
 bool ImGui_ImplIOS_Init(UIView* view) {
-    if (!view) return false;
+    if (!view || !ImGui::GetCurrentContext()) return false;
+    ImGui_ImplIOS_Shutdown();
     g_view = view;
     g_lastTime = CACurrentMediaTime();
     ImGuiIO& io = ImGui::GetIO();
     io.BackendPlatformName = "imgui_impl_ios";
-    io.BackendFlags |= ImGuiBackendFlags_HasSetMousePos;
 
     KovaTouchCatcher *c = [[KovaTouchCatcher alloc] initWithFrame:view.bounds];
     c.backgroundColor = [UIColor clearColor];
@@ -105,6 +111,22 @@ bool ImGui_ImplIOS_Init(UIView* view) {
     c.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [view addSubview:c];
     return true;
+}
+
+void ImGui_ImplIOS_ResetTouches() {
+    if (g_view) {
+        for (UIView* sub in g_view.subviews) {
+            if ([sub isKindOfClass:[KovaTouchCatcher class]]) {
+                ((KovaTouchCatcher*)sub).activeTouch = nil;
+            }
+        }
+    }
+    if (ImGui::GetCurrentContext()) {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+        io.AddMouseButtonEvent(0, false);
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    }
 }
 
 void ImGui_ImplIOS_Shutdown() {
@@ -119,6 +141,7 @@ void ImGui_ImplIOS_Shutdown() {
 }
 
 void ImGui_ImplIOS_NewFrame() {
+    if (!ImGui::GetCurrentContext()) return;
     ImGuiIO& io = ImGui::GetIO();
     CFTimeInterval now = CACurrentMediaTime();
     io.DeltaTime = (float)(now - g_lastTime);

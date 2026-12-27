@@ -62,26 +62,19 @@ jobs:
           echo "$THEOS/toolchain/linux/iphone/bin" >> $GITHUB_PATH
           echo "$THEOS/bin" >> $GITHUB_PATH
 
-      - name: Fetch ImGui sources
+      - name: Fetch ImGui sources (only if missing; keep patched repo copies)
         run: |
-          IMGUI_VER=v1.91.5
-          curl -fsSL "https://github.com/ocornut/imgui/archive/refs/tags/$IMGUI_VER.tar.gz" | tar -xz
-          # Verify
-          test -f imgui-1.91.5/imgui.h || (echo "ImGui download failed" && exit 1)
-          # Copy the files we need into ImGui/ (keep our own imgui_impl_ios.* and imgui_settings.h)
-          cp imgui-1.91.5/imgui.h ImGui/
-          cp imgui-1.91.5/imgui.cpp ImGui/
-          cp imgui-1.91.5/imgui_draw.cpp ImGui/
-          cp imgui-1.91.5/imgui_tables.cpp ImGui/
-          cp imgui-1.91.5/imgui_widgets.cpp ImGui/
-          cp imgui-1.91.5/imgui_internal.h ImGui/
-          cp imgui-1.91.5/imstb_rectpack.h ImGui/
-          cp imgui-1.91.5/imstb_textedit.h ImGui/
-          cp imgui-1.91.5/imstb_truetype.h ImGui/
-          cp imgui-1.91.5/imconfig.h ImGui/
-          cp imgui-1.91.5/backends/imgui_impl_metal.h ImGui/
-          cp imgui-1.91.5/backends/imgui_impl_metal.mm ImGui/
-          rm -rf imgui-1.91.5
+          if [ ! -f ImGui/imgui.h ] || [ ! -f ImGui/imgui_impl_metal.mm ]; then
+            IMGUI_VER=v1.91.5
+            curl -fsSL "https://github.com/ocornut/imgui/archive/refs/tags/$IMGUI_VER.tar.gz" | tar -xz
+            test -f imgui-1.91.5/imgui.h || (echo "ImGui download failed" && exit 1)
+            for f in imgui.h imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp imgui_internal.h imstb_rectpack.h imstb_textedit.h imstb_truetype.h imconfig.h; do
+              [ -f "ImGui/$f" ] || cp "imgui-1.91.5/$f" ImGui/
+            done
+            [ -f ImGui/imgui_impl_metal.h ] || cp imgui-1.91.5/backends/imgui_impl_metal.h ImGui/
+            [ -f ImGui/imgui_impl_metal.mm ] || cp imgui-1.91.5/backends/imgui_impl_metal.mm ImGui/
+            rm -rf imgui-1.91.5
+          fi
           ls -la ImGui/
 
       - name: Build tweak

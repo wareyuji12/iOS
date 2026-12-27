@@ -11,6 +11,7 @@
 #import "../ImGui/imgui_impl_metal.h"
 #import "../ImGui/imgui_impl_ios.h"
 #import "SimpleMenu.h"
+#import "../Hacks/Hacks.h"
 #import "../Game/Unity.h"
 #import "../Game/ESP.h"
 #import "../Game/Aimbot.h"
@@ -238,7 +239,11 @@
     style.ScaleAllSizes((float)sscale);
     io.FontGlobalScale = 1.0f;
 
-    ImGui_ImplMetal_Init(device);
+    if (!ImGui_ImplMetal_Init(device)) {
+        NSLog(@"[KovaHax][UI] FATAL: ImGui_ImplMetal_Init failed");
+        ImGui::DestroyContext();
+        return;
+    }
 
     NSLog(@"[KovaHax][UI] ImGui initialized (DisplaySize %.0fx%.0f px)",
           io.DisplaySize.x, io.DisplaySize.y);
@@ -317,8 +322,15 @@
     // ------------------- Metal view (PAUSED while context initializing) -------------------
     KovaMetalView *mv = [[KovaMetalView alloc] initWithFrame:vc.view.bounds device:device];
     mv.queue = [device newCommandQueue];
+    if (!mv.queue) {
+        NSLog(@"[KovaHax][UI] FATAL: Metal command queue unavailable");
+        ImGui_ImplMetal_Shutdown();
+        ImGui::DestroyContext();
+        return;
+    }
     mv.clearColor = MTLClearColorMake(0, 0, 0, 0);
     mv.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
+    mv.depthStencilPixelFormat = MTLPixelFormatInvalid;
     mv.framebufferOnly = NO;
     mv.opaque = NO;
     mv.backgroundColor = [UIColor clearColor];
@@ -361,15 +373,23 @@
           w.windowLevel, scene ? @"YES" : @"NO");
 }
 
+- (void)syncOverlayState {
+    self.window.menuActive = self.visible;
+    if (!self.visible) {
+        ImGui_ImplIOS_ResetTouches();
+    }
+    // Pause Metal rendering when menu, ESP, and aimbot are all inactive.
+    // Prevents our ImGui Metal encoder fighting CODM's Unity Metal encoder at boot.
+    BOOL needMetal = self.visible || Hacks::state.esp || Hacks::state.aimbot;
+    if (self.view) self.view.paused = !needMetal;
+}
+
 - (void)toggleMenu {
     self.visible = !self.visible;
-    self.window.menuActive = self.visible;
-    // Pause Metal rendering when menu is closed. Prevents our ImGui Metal
-    // encoder fighting CODM's Unity Metal encoder for GPU state.
-    if (self.view) self.view.paused = !self.visible;
+    [self syncOverlayState];
     NSLog(@"[KovaHax][UI] menu %s (metal %s)",
           self.visible ? "OPEN" : "CLOSED",
-          self.visible ? "RUN" : "PAUSED");
+          (self.view && !self.view.paused) ? "RUN" : "PAUSED");
 }
 
 - (void)onPan:(UIPanGestureRecognizer *)g {
@@ -389,8 +409,8 @@
     [g setTranslation:CGPointZero inView:v.superview];
 }
 
-- (void)show { self.visible = YES; self.window.menuActive = YES; if (self.view) self.view.paused = NO; }
-- (void)hide { self.visible = NO;  self.window.menuActive = NO;  if (self.view) self.view.paused = YES; }
+- (void)show { self.visible = YES; [self syncOverlayState]; }
+- (void)hide { self.visible = NO;  [self syncOverlayState]; }
 - (void)toggle { if (self.visible) [self hide]; else [self show]; }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other { (void)g; (void)other; return YES; }
@@ -402,17 +422,28 @@
 @implementation KovaMetalView
 
 - (void)drawInMTKView:(MTKView *)view {
-    if (!self.ready) return;
+    if (!self.ready || !self.queue) return;
     if (!ImGui::GetCurrentContext()) return;
+    if (view.bounds.size.width <= 0.0 || view.bounds.size.height <= 0.0 ||
+        view.drawableSize.width <= 0.0 || view.drawableSize.height <= 0.0) return;
 
     MTLRenderPassDescriptor *rpd = view.currentRenderPassDescriptor;
     if (!rpd) return;
+    id<MTLTexture> colorTex = rpd.colorAttachments[0].texture;
+    if (!colorTex || colorTex.width == 0 || colorTex.height == 0) return;
     id<CAMetalDrawable> drawable = view.currentDrawable;
     if (!drawable) return;
 
     id<MTLCommandBuffer> cb = [self.queue commandBuffer];
+    if (!cb) return;
     id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
-    if (!cb || !enc) return;
+    if (!enc) return;
+
+    // Keep ImGui DisplaySize synced to the exact Metal attachment dimensions so
+    // MTLViewport and MTLScissorRect never exceed the render target on rotation/launch.
+    ImGuiIO &io = ImGui::GetIO();
+    io.DisplaySize = ImVec2((float)colorTex.width, (float)colorTex.height);
+    io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
 
     ImGui_ImplMetal_NewFrame(rpd);
     ImGui_ImplIOS_NewFrame();
@@ -423,7 +454,6 @@
     self.frameCount++;
     if (self.frameCount < 120) {
         ImDrawList *dl = ImGui::GetForegroundDrawList();
-        ImGuiIO &io = ImGui::GetIO();
         float s = (float)(self.uiScale > 0.0 ? self.uiScale : 1.0);
         const char *msg = "KovaHax LOADED";
         ImVec2 ts = ImGui::CalcTextSize(msg);
@@ -442,16 +472,18 @@
     // (regardless of menu visibility — game features run while menu is closed).
     Unity::Init();  // idempotent; retries until codm image maps
     ImDrawList *bg = ImGui::GetBackgroundDrawList();
-    ImGuiIO &io2 = ImGui::GetIO();
-    ESP::Draw(bg, io2.DisplaySize.x, io2.DisplaySize.y);
-    Aimbot::Tick(bg, io2.DisplaySize.x, io2.DisplaySize.y);
+    ESP::Draw(bg, io.DisplaySize.x, io.DisplaySize.y);
+    Aimbot::Tick(bg, io.DisplaySize.x, io.DisplaySize.y);
 
     if ([KovaOverlay shared].visible) {
         SimpleMenu::Draw();
     }
 
     ImGui::Render();
-    ImGui_ImplMetal_RenderDrawData(ImGui::GetDrawData(), cb, enc);
+    ImDrawData *drawData = ImGui::GetDrawData();
+    if (drawData && drawData->Valid) {
+        ImGui_ImplMetal_RenderDrawData(drawData, cb, enc);
+    }
 
     [enc endEncoding];
     [cb presentDrawable:drawable];

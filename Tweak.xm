@@ -7,8 +7,6 @@
 #import <os/log.h>
 #import <dlfcn.h>
 #import <string.h>
-#import "KittyMemory/KittyMemory.h"
-#import "KittyMemory/MemoryPatch.h"
 #import "Bypass.h"
 #import "UI/KovaOverlay.h"
 
@@ -17,7 +15,8 @@
 #define KOVA_SAFE_MODE 0               // 0 = live bypass
 #endif
 
-static dispatch_once_t sPatchOnce;
+static BOOL sPatchesDone = NO;
+static BOOL sEarlyDlsymDone = NO;
 static dispatch_once_t sLoadLogOnce;
 extern "C" {
     bool gKovaAnogsMapped = false;
@@ -43,30 +42,43 @@ static void KovaLoadProof(void) {
 }
 
 static void KovaApplyPatches(void) {
+    if (sPatchesDone) return;
 #if KOVA_SAFE_MODE
-    dispatch_once(&sPatchOnce, ^{
-        NSLog(@"[KovaHax][AC] SAFE_MODE=1 — all anogs patches skipped");
-        gKovaAnogsMapped = false;
-        gKovaPatchesApplied = 0;
-    });
+    sPatchesDone = YES;
+    NSLog(@"[KovaHax][AC] SAFE_MODE=1 — all anogs patches skipped");
+    gKovaAnogsMapped = false;
+    gKovaPatchesApplied = 0;
 #else
-    dispatch_once(&sPatchOnce, ^{
-        void *h = dlopen("@executable_path/Frameworks/anogs.framework/anogs",
-                         RTLD_NOW | RTLD_NOLOAD);
-        if (!h) {
-            NSLog(@"[KovaHax][AC] anogs not yet mapped — will retry");
-            sPatchOnce = 0;
-            return;
-        }
-        gKovaAnogsMapped = true;
-        NSLog(@"[KovaHax][AC] anogs mapped at %p — applying patches...", h);
+    if (!sEarlyDlsymDone) {
+        sEarlyDlsymDone = YES;
         @try {
-            InitializeProtection();
-            NSLog(@"[KovaHax][AC] patches applied: %d", gKovaPatchesApplied);
+            int early = InitializeEarlyDlsymHook();
+            if (early > 0) {
+                gKovaPatchesApplied = early;
+                gKovaBypassActive = true;
+            }
+            NSLog(@"[KovaHax][AC] early dlsym hook: %d slot(s)", early);
         } @catch (NSException *e) {
-            NSLog(@"[KovaHax][AC] patch exception: %@", e);
+            NSLog(@"[KovaHax][AC] early dlsym exception: %@", e);
         }
-    });
+    }
+
+    BOOL mapped = KovaIsImageMapped("anogs") ||
+                  (dlopen("@executable_path/Frameworks/anogs.framework/anogs",
+                          RTLD_NOW | RTLD_NOLOAD) != NULL);
+    if (!mapped) {
+        NSLog(@"[KovaHax][AC] anogs not yet mapped — will retry");
+        return;
+    }
+    sPatchesDone = YES;
+    gKovaAnogsMapped = true;
+    NSLog(@"[KovaHax][AC] anogs mapped — applying __DATA bypass...");
+    @try {
+        InitializeProtection();
+        NSLog(@"[KovaHax][AC] patches applied: %d", gKovaPatchesApplied);
+    } @catch (NSException *e) {
+        NSLog(@"[KovaHax][AC] patch exception: %@", e);
+    }
 #endif
 }
 
@@ -89,7 +101,8 @@ __attribute__((constructor))
 static void KovaInit(void) {
     @autoreleasepool {
         KovaLoadProof();
-        NSLog(@"[KovaHax] scheduling init ticks (0.5s, 2.0s, 5.0s, notifications)");
+        KovaApplyPatches();
+        NSLog(@"[KovaHax] scheduling init ticks (0.5s, 2.0s, 5.0s, 10.0s, notifications)");
 
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ KovaTick("t+0.5s"); });
@@ -97,19 +110,22 @@ static void KovaInit(void) {
                        dispatch_get_main_queue(), ^{ KovaTick("t+2.0s"); });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ KovaTick("t+5.0s"); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ KovaTick("t+10.0s"); });
 
+        NSOperationQueue *mq = [NSOperationQueue mainQueue];
         [[NSNotificationCenter defaultCenter]
             addObserverForName:UIApplicationDidFinishLaunchingNotification
-                        object:nil queue:nil
+                        object:nil queue:mq
                     usingBlock:^(NSNotification *n) { (void)n; KovaTick("DidFinishLaunching"); }];
         [[NSNotificationCenter defaultCenter]
             addObserverForName:UIApplicationDidBecomeActiveNotification
-                        object:nil queue:nil
+                        object:nil queue:mq
                     usingBlock:^(NSNotification *n) { (void)n; KovaTick("DidBecomeActive"); }];
         if (@available(iOS 13.0, *)) {
             [[NSNotificationCenter defaultCenter]
                 addObserverForName:UISceneDidActivateNotification
-                            object:nil queue:nil
+                            object:nil queue:mq
                         usingBlock:^(NSNotification *n) { (void)n; KovaTick("SceneDidActivate"); }];
         }
     }

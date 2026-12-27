@@ -124,6 +124,8 @@ bool ImGui_ImplMetal_CreateDeviceObjects(MTL::Device* device)
 
 bool ImGui_ImplMetal_Init(id<MTLDevice> device)
 {
+    if (!device)
+        return false;
     ImGuiIO& io = ImGui::GetIO();
     IMGUI_CHECKVERSION();
     IM_ASSERT(io.BackendRendererUserData == nullptr && "Already initialized a renderer backend!");
@@ -155,10 +157,12 @@ void ImGui_ImplMetal_Shutdown()
 void ImGui_ImplMetal_NewFrame(MTLRenderPassDescriptor* renderPassDescriptor)
 {
     ImGui_ImplMetal_Data* bd = ImGui_ImplMetal_GetBackendData();
-    IM_ASSERT(bd != nil && "Context or backend not initialized! Did you call ImGui_ImplMetal_Init()?");
+    IM_ASSERT(bd != nullptr && "Context or backend not initialized! Did you call ImGui_ImplMetal_Init()?");
+    if (!bd || !bd->SharedMetalContext || !renderPassDescriptor || !renderPassDescriptor.colorAttachments[0].texture)
+        return;
     bd->SharedMetalContext.framebufferDescriptor = [[FramebufferDescriptor alloc] initWithRenderPassDescriptor:renderPassDescriptor];
 
-    if (bd->SharedMetalContext.depthStencilState == nil)
+    if (bd->SharedMetalContext.depthStencilState == nil || bd->SharedMetalContext.fontTexture == nil)
         ImGui_ImplMetal_CreateDeviceObjects(bd->SharedMetalContext.device);
 }
 
@@ -209,13 +213,20 @@ static void ImGui_ImplMetal_SetupRenderState(ImDrawData* drawData, id<MTLCommand
 // Metal Render function.
 void ImGui_ImplMetal_RenderDrawData(ImDrawData* drawData, id<MTLCommandBuffer> commandBuffer, id<MTLRenderCommandEncoder> commandEncoder)
 {
+    if (!drawData || !commandBuffer || !commandEncoder)
+        return;
+
     ImGui_ImplMetal_Data* bd = ImGui_ImplMetal_GetBackendData();
+    if (!bd || !bd->SharedMetalContext || !bd->SharedMetalContext.framebufferDescriptor)
+        return;
     MetalContext* ctx = bd->SharedMetalContext;
+    if (ctx.framebufferDescriptor.sampleCount == 0 || ctx.framebufferDescriptor.colorPixelFormat == MTLPixelFormatInvalid)
+        return;
 
     // Avoid rendering when minimized, scale coordinates for retina displays (screen coordinates != framebuffer coordinates)
     int fb_width = (int)(drawData->DisplaySize.x * drawData->FramebufferScale.x);
     int fb_height = (int)(drawData->DisplaySize.y * drawData->FramebufferScale.y);
-    if (fb_width <= 0 || fb_height <= 0 || drawData->CmdListsCount == 0)
+    if (fb_width <= 0 || fb_height <= 0 || drawData->CmdListsCount == 0 || drawData->TotalVtxCount <= 0 || drawData->TotalIdxCount <= 0)
         return;
 
     // Try to retrieve a render pipeline state that is compatible with the framebuffer config for this frame
@@ -225,6 +236,8 @@ void ImGui_ImplMetal_RenderDrawData(ImDrawData* drawData, id<MTLCommandBuffer> c
     {
         // No luck; make a new render pipeline state
         renderPipelineState = [ctx renderPipelineStateForFramebufferDescriptor:ctx.framebufferDescriptor device:commandBuffer.device];
+        if (renderPipelineState == nil)
+            return;
 
         // Cache render pipeline state for later reuse
         ctx.renderPipelineStateCache[ctx.framebufferDescriptor] = renderPipelineState;
@@ -234,6 +247,8 @@ void ImGui_ImplMetal_RenderDrawData(ImDrawData* drawData, id<MTLCommandBuffer> c
     size_t indexBufferLength = (size_t)drawData->TotalIdxCount * sizeof(ImDrawIdx);
     MetalBuffer* vertexBuffer = [ctx dequeueReusableBufferOfLength:vertexBufferLength device:commandBuffer.device];
     MetalBuffer* indexBuffer = [ctx dequeueReusableBufferOfLength:indexBufferLength device:commandBuffer.device];
+    if (!vertexBuffer || !vertexBuffer.buffer || !indexBuffer || !indexBuffer.buffer)
+        return;
 
     ImGui_ImplMetal_SetupRenderState(drawData, commandBuffer, commandEncoder, renderPipelineState, vertexBuffer, 0);
 
@@ -248,8 +263,10 @@ void ImGui_ImplMetal_RenderDrawData(ImDrawData* drawData, id<MTLCommandBuffer> c
     {
         const ImDrawList* draw_list = drawData->CmdLists[n];
 
-        memcpy((char*)vertexBuffer.buffer.contents + vertexBufferOffset, draw_list->VtxBuffer.Data, (size_t)draw_list->VtxBuffer.Size * sizeof(ImDrawVert));
-        memcpy((char*)indexBuffer.buffer.contents + indexBufferOffset, draw_list->IdxBuffer.Data, (size_t)draw_list->IdxBuffer.Size * sizeof(ImDrawIdx));
+        if (draw_list->VtxBuffer.Size > 0)
+            memcpy((char*)vertexBuffer.buffer.contents + vertexBufferOffset, draw_list->VtxBuffer.Data, (size_t)draw_list->VtxBuffer.Size * sizeof(ImDrawVert));
+        if (draw_list->IdxBuffer.Size > 0)
+            memcpy((char*)indexBuffer.buffer.contents + indexBufferOffset, draw_list->IdxBuffer.Data, (size_t)draw_list->IdxBuffer.Size * sizeof(ImDrawIdx));
 
         for (int cmd_i = 0; cmd_i < draw_list->CmdBuffer.Size; cmd_i++)
         {
@@ -287,18 +304,29 @@ void ImGui_ImplMetal_RenderDrawData(ImDrawData* drawData, id<MTLCommandBuffer> c
                     .width = NSUInteger(clip_max.x - clip_min.x),
                     .height = NSUInteger(clip_max.y - clip_min.y)
                 };
+                if (scissorRect.width == 0 || scissorRect.height == 0)
+                    continue;
+
+                // Bind texture, Draw (skip if no texture bound to avoid Metal validation abort)
+                ImTextureID tex_id = pcmd->GetTexID();
+                if (!tex_id)
+                    continue;
+
+                size_t vtxOffsetBytes = vertexBufferOffset + (size_t)pcmd->VtxOffset * sizeof(ImDrawVert);
+                size_t idxOffsetBytes = indexBufferOffset + (size_t)pcmd->IdxOffset * sizeof(ImDrawIdx);
+                size_t idxDrawBytes = (size_t)pcmd->ElemCount * sizeof(ImDrawIdx);
+                if (vtxOffsetBytes >= vertexBuffer.buffer.length || idxOffsetBytes + idxDrawBytes > indexBuffer.buffer.length)
+                    continue;
+
                 [commandEncoder setScissorRect:scissorRect];
+                [commandEncoder setFragmentTexture:(__bridge id<MTLTexture>)(void*)(intptr_t)(tex_id) atIndex:0];
 
-                // Bind texture, Draw
-                if (ImTextureID tex_id = pcmd->GetTexID())
-                    [commandEncoder setFragmentTexture:(__bridge id<MTLTexture>)(void*)(intptr_t)(tex_id) atIndex:0];
-
-                [commandEncoder setVertexBufferOffset:(vertexBufferOffset + pcmd->VtxOffset * sizeof(ImDrawVert)) atIndex:0];
+                [commandEncoder setVertexBufferOffset:vtxOffsetBytes atIndex:0];
                 [commandEncoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle
                                            indexCount:pcmd->ElemCount
                                             indexType:sizeof(ImDrawIdx) == 2 ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32
                                           indexBuffer:indexBuffer.buffer
-                                    indexBufferOffset:indexBufferOffset + pcmd->IdxOffset * sizeof(ImDrawIdx)];
+                                    indexBufferOffset:idxOffsetBytes];
             }
         }
 
@@ -325,15 +353,20 @@ void ImGui_ImplMetal_RenderDrawData(ImDrawData* drawData, id<MTLCommandBuffer> c
 bool ImGui_ImplMetal_CreateFontsTexture(id<MTLDevice> device)
 {
     ImGui_ImplMetal_Data* bd = ImGui_ImplMetal_GetBackendData();
+    if (!bd || !bd->SharedMetalContext || !device)
+        return false;
     ImGuiIO& io = ImGui::GetIO();
 
     // We are retrieving and uploading the font atlas as a 4-channels RGBA texture here.
     // In theory we could call GetTexDataAsAlpha8() and upload a 1-channel texture to save on memory access bandwidth.
     // However, using a shader designed for 1-channel texture would make it less obvious to use the ImTextureID facility to render users own textures.
     // You can make that change in your implementation.
-    unsigned char* pixels;
-    int width, height;
+    unsigned char* pixels = nullptr;
+    int width = 0, height = 0;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    if (!pixels || width <= 0 || height <= 0)
+        return false;
+
     MTLTextureDescriptor* textureDescriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
                                                                                                  width:(NSUInteger)width
                                                                                                 height:(NSUInteger)height
@@ -345,6 +378,8 @@ bool ImGui_ImplMetal_CreateFontsTexture(id<MTLDevice> device)
     textureDescriptor.storageMode = MTLStorageModeShared;
 #endif
     id <MTLTexture> texture = [device newTextureWithDescriptor:textureDescriptor];
+    if (!texture)
+        return false;
     [texture replaceRegion:MTLRegionMake2D(0, 0, (NSUInteger)width, (NSUInteger)height) mipmapLevel:0 withBytes:pixels bytesPerRow:(NSUInteger)width * 4];
     bd->SharedMetalContext.fontTexture = texture;
     io.Fonts->SetTexID((ImTextureID)(intptr_t)(__bridge void*)bd->SharedMetalContext.fontTexture); // ImTextureID == ImU64
@@ -355,6 +390,8 @@ bool ImGui_ImplMetal_CreateFontsTexture(id<MTLDevice> device)
 void ImGui_ImplMetal_DestroyFontsTexture()
 {
     ImGui_ImplMetal_Data* bd = ImGui_ImplMetal_GetBackendData();
+    if (!bd || !bd->SharedMetalContext)
+        return;
     ImGuiIO& io = ImGui::GetIO();
     bd->SharedMetalContext.fontTexture = nil;
     io.Fonts->SetTexID(0);
@@ -363,18 +400,22 @@ void ImGui_ImplMetal_DestroyFontsTexture()
 bool ImGui_ImplMetal_CreateDeviceObjects(id<MTLDevice> device)
 {
     ImGui_ImplMetal_Data* bd = ImGui_ImplMetal_GetBackendData();
+    if (!bd || !bd->SharedMetalContext || !device)
+        return false;
     MTLDepthStencilDescriptor* depthStencilDescriptor = [[MTLDepthStencilDescriptor alloc] init];
     depthStencilDescriptor.depthWriteEnabled = NO;
     depthStencilDescriptor.depthCompareFunction = MTLCompareFunctionAlways;
     bd->SharedMetalContext.depthStencilState = [device newDepthStencilStateWithDescriptor:depthStencilDescriptor];
-    ImGui_ImplMetal_CreateFontsTexture(device);
-
-    return true;
+    if (!bd->SharedMetalContext.depthStencilState)
+        return false;
+    return ImGui_ImplMetal_CreateFontsTexture(device);
 }
 
 void ImGui_ImplMetal_DestroyDeviceObjects()
 {
     ImGui_ImplMetal_Data* bd = ImGui_ImplMetal_GetBackendData();
+    if (!bd || !bd->SharedMetalContext)
+        return;
     ImGui_ImplMetal_DestroyFontsTexture();
     [bd->SharedMetalContext.renderPipelineStateCache removeAllObjects];
 }
@@ -457,7 +498,10 @@ void ImGui_ImplMetal_DestroyDeviceObjects()
 
 - (MetalBuffer*)dequeueReusableBufferOfLength:(NSUInteger)length device:(id<MTLDevice>)device
 {
-    uint64_t now = GetMachAbsoluteTimeInSeconds();
+    if (length == 0 || !device)
+        return nil;
+
+    double now = GetMachAbsoluteTimeInSeconds();
 
     @synchronized(self.bufferCache)
     {
@@ -494,6 +538,9 @@ void ImGui_ImplMetal_DestroyDeviceObjects()
 // Bilinear sampling is required by default. Set 'io.Fonts->Flags |= ImFontAtlasFlags_NoBakedLines' or 'style.AntiAliasedLinesUseTex = false' to allow point/nearest sampling.
 - (id<MTLRenderPipelineState>)renderPipelineStateForFramebufferDescriptor:(FramebufferDescriptor*)descriptor device:(id<MTLDevice>)device
 {
+    if (!descriptor || !device || descriptor.sampleCount == 0 || descriptor.colorPixelFormat == MTLPixelFormatInvalid)
+        return nil;
+
     NSError* error = nil;
 
     NSString* shaderSource = @""
@@ -566,8 +613,8 @@ void ImGui_ImplMetal_DestroyDeviceObjects()
     pipelineDescriptor.vertexFunction = vertexFunction;
     pipelineDescriptor.fragmentFunction = fragmentFunction;
     pipelineDescriptor.vertexDescriptor = vertexDescriptor;
-    pipelineDescriptor.rasterSampleCount = self.framebufferDescriptor.sampleCount;
-    pipelineDescriptor.colorAttachments[0].pixelFormat = self.framebufferDescriptor.colorPixelFormat;
+    pipelineDescriptor.rasterSampleCount = descriptor.sampleCount;
+    pipelineDescriptor.colorAttachments[0].pixelFormat = descriptor.colorPixelFormat;
     pipelineDescriptor.colorAttachments[0].blendingEnabled = YES;
     pipelineDescriptor.colorAttachments[0].rgbBlendOperation = MTLBlendOperationAdd;
     pipelineDescriptor.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
@@ -575,8 +622,8 @@ void ImGui_ImplMetal_DestroyDeviceObjects()
     pipelineDescriptor.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
     pipelineDescriptor.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
     pipelineDescriptor.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-    pipelineDescriptor.depthAttachmentPixelFormat = self.framebufferDescriptor.depthPixelFormat;
-    pipelineDescriptor.stencilAttachmentPixelFormat = self.framebufferDescriptor.stencilPixelFormat;
+    pipelineDescriptor.depthAttachmentPixelFormat = descriptor.depthPixelFormat;
+    pipelineDescriptor.stencilAttachmentPixelFormat = descriptor.stencilPixelFormat;
 
     id<MTLRenderPipelineState> renderPipelineState = [device newRenderPipelineStateWithDescriptor:pipelineDescriptor error:&error];
     if (error != nil)
