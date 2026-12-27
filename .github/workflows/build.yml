@@ -89,12 +89,26 @@ jobs:
           make clean || true
           make package FINALPACKAGE=1 2>&1 | tee build.log
 
+      - name: Find dylib
+        if: always()
+        run: |
+          echo "=== Looking for dylib ==="
+          find .theos -name "*.dylib" -type f 2>/dev/null || echo "no dylib in .theos"
+          find packages -type f 2>/dev/null || echo "no packages"
+          # Copy dylib to a known location
+          DYLIB=$(find .theos -name "KovaHax.dylib" -type f | head -1)
+          if [ -n "$DYLIB" ]; then
+            cp "$DYLIB" ./KovaHax.dylib
+            echo "Copied $DYLIB → ./KovaHax.dylib ($(wc -c < ./KovaHax.dylib) bytes)"
+          fi
+
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: KovaHax-build
           path: |
+            KovaHax.dylib
             packages/
             build.log
           if-no-files-found: warn
