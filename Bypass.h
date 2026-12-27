@@ -1,24 +1,23 @@
 #pragma once
 // ============================================================================
-// KovaHax anogs bypass — proper iOS fishhook, arm64e PAC-aware
+// KovaHax anogs bypass — minimal safe fishhook for arm64 anogs on iOS 26
 //
-// iOS 26 realities:
-//   * __TEXT writes are refused by AMFI (SIGKILL / CODESIGNING).
-//   * __DATA_CONST holds __got on modern iOS — it loads as rw, dyld flips it
-//     to r-- after binding. We mprotect it back to rw, write, re-protect.
-//   * __DATA holds __la_symbol_ptr — already rw, no protect flip needed.
-//   * arm64e signs every __got / __la_symbol_ptr entry with PAC key_asia
-//     and discriminator = blend(slot_addr, 0). A raw pointer write is a
-//     silent corruption that crashes on the NEXT call site's AUTIA.
+// Key facts learned the hard way:
+//   * anogs 1.6.59 is an arm64 slice (NOT arm64e). Its __got slots are
+//     RAW function pointers. dyld fills them via classic bind opcodes
+//     (LC_DYLD_INFO_ONLY), no PAC. Signing them with ptrauth corrupts.
+//   * iOS 26 forbids __TEXT writes. AMFI SIGKILL.
+//   * __got lives in __DATA_CONST (ro after load). mprotect(rw) is OK on
+//     __DATA_CONST; iOS does not kill for that — only for __TEXT.
+//   * Hooking AnoSDK exports causes server-side auto-ban. Never touch them.
+//   * Overly aggressive stubs (mprotect==success w/o doing it, syscall==0,
+//     vm_region==INVALID) break anogs' own init path and crash later.
+//     Stubs must either forward or do a narrow, targeted neuter.
 //
-// Policy decisions (driven by crash log + auto-ban feedback):
-//   * NEVER touch AnoSDK exports (Ioctl / Init / Recv / GetReportData) —
-//     hooking them triggers server-side auto-ban.
-//   * NEVER write __TEXT. Internal static functions (sub_18DE60 etc.)
-//     cannot be hooked here; they must be reached through libc imports
-//     that THEY call, which we neuter at the GOT boundary.
-//   * Only rebind libc / Mach symbols that anogs ACTUALLY imports
-//     (verified against LC_DYSYMTAB undefined section of anogs 1.6.59).
+// Scope:
+//   Only hook a short list of symbols that participate in anti-debug /
+//   jailbreak-detect paths. Stubs forward the real call where possible
+//   and only alter the result for the specific detection pattern.
 // ============================================================================
 #import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
@@ -36,36 +35,11 @@
 #import <sys/stat.h>
 #import <unistd.h>
 
-// ----------------------------------------------------------------------------
-// ARM64E PAC helpers. Discriminator is blended with the slot address to
-// match how dyld signs __got/__la_symbol_ptr entries.
-// ----------------------------------------------------------------------------
-#if __has_feature(ptrauth_calls)
-  #import <ptrauth.h>
-  #define KOVA_HAS_PAC 1
-  static inline void* KovaSignForSlot(void* p, void** slot) {
-      // Blend the slot address with extra discriminator 0 (dyld's default
-      // for non-lazy pointers). Key IA is used for function pointers.
-      uintptr_t disc = ptrauth_blend_discriminator(slot, 0);
-      return ptrauth_sign_unauthenticated(p, ptrauth_key_asia, disc);
-  }
-  static inline void* KovaStripPAC(void* p) {
-      return ptrauth_strip(p, ptrauth_key_asia);
-  }
-#else
-  #define KOVA_HAS_PAC 0
-  static inline void* KovaSignForSlot(void* p, void** slot) { (void)slot; return p; }
-  static inline void* KovaStripPAC(void* p) { return p; }
-#endif
-
 #ifndef INDIRECT_SYMBOL_LOCAL
 #define INDIRECT_SYMBOL_LOCAL 0x80000000u
 #endif
 #ifndef INDIRECT_SYMBOL_ABS
 #define INDIRECT_SYMBOL_ABS 0x40000000u
-#endif
-#ifndef MH_DYLIB_IN_CACHE
-#define MH_DYLIB_IN_CACHE 0x80000000u
 #endif
 
 #ifdef __cplusplus
@@ -74,38 +48,59 @@ extern "C" {
 extern int  gKovaPatchesApplied;
 extern int  gKovaHooksInstalled;
 extern bool gKovaBypassActive;
+
+// forward decl so our stubs can call the real libc without going through
+// anogs' __got (which we may have hooked).
+extern int proc_regionfilename(int, uint64_t, void*, uint32_t);
 #ifdef __cplusplus
 }
 #endif
 
 // ============================================================================
-// ANOGS 1.6.59 REFERENCE OFFSETS (do NOT patch — iOS forbids __TEXT writes)
+// ANOGS 1.6.59 REFERENCE OFFSETS — not used for patching (iOS forbids
+// __TEXT writes). Documented so you know what's reachable via libc hooks.
 //
-// sub_1850DC @ 0x1850DC    ban flag check (fail → calls sub_129AB8, AnoSDKIoctl)
-// 0x184DCC                 branch inside sub_1850DC (would NOP on Android)
-// sub_129AB8 @ 0x129AB8    ban reporter
-// sub_11D804 @ 0x11D804    CRC walker
-// sub_18DE60 @ 0x18DE60    10y / auto-ban fix point — loads via GOT then calls
+//   sub_1850DC @ 0x1850DC   ban flag check (on fail → sub_129AB8, AnoSDKIoctl)
+//   0x184DCC                branch inside sub_1850DC
+//   sub_129AB8 @ 0x129AB8   ban reporter
+//   sub_11D804 @ 0x11D804   CRC walker
+//   sub_18DE60 @ 0x18DE60   10y / auto-ban fix point
 //
-// These are internal statics. They cannot be hooked in-process on non-JB iOS.
-// The way to neuter them is: identify the LIBC function they call via GOT,
-// then rebind that libc function in anogs' __got (which this file does).
-//
-// Verified anogs imports touching the ban/detect path:
-//   sysctl, sysctlbyname, task_info, task_get_special_port, vm_region_64,
-//   vm_region_recurse_64, mach_vm_region_recurse, syscall, readlink, access,
-//   stat, statfs, dlsym, dlopen, dladdr, pid_for_task, kill, mprotect,
-//   proc_regionfilename.
+// Their calls into libc land in anogs' __got, which this file rebinds.
 // ============================================================================
 
-// ----------------------------------------------------------------------------
-// REPLACEMENT STUBS — match libc signatures exactly
-// ----------------------------------------------------------------------------
+// ============================================================================
+// FORWARD HELPERS — call the REAL libc, bypassing anogs' __got rebinds.
+// These resolve once via dlsym(RTLD_DEFAULT, ...) and cache the pointer.
+// ============================================================================
+#define KOVA_FWD(name, rettype, ...)                                     \
+    typedef rettype (*name##_t)(__VA_ARGS__);                            \
+    static name##_t KovaReal_##name = NULL;                              \
+    static inline name##_t KovaResolve_##name(void) {                    \
+        if (!KovaReal_##name) {                                          \
+            KovaReal_##name = (name##_t)dlsym(RTLD_DEFAULT, #name);      \
+        }                                                                \
+        return KovaReal_##name;                                          \
+    }
 
-// sysctl: hide P_TRACED from KERN_PROC/KERN_PROC_PID response
+KOVA_FWD(sysctl,      int, int*, u_int, void*, size_t*, void*, size_t)
+KOVA_FWD(sysctlbyname,int, const char*, void*, size_t*, void*, size_t)
+KOVA_FWD(readlink,    ssize_t, const char*, char*, size_t)
+KOVA_FWD(access,      int, const char*, int)
+KOVA_FWD(stat,        int, const char*, struct stat*)
+KOVA_FWD(dlopen,      void*, const char*, int)
+KOVA_FWD(dladdr,      int, const void*, Dl_info*)
+KOVA_FWD(proc_regionfilename, int, int, uint64_t, void*, uint32_t)
+
+// ============================================================================
+// STUBS — forward real call, scrub ONLY the detection signal.
+// ============================================================================
+
 static int Kova_sysctl_noop(int* name, u_int namelen, void* oldp,
                             size_t* oldlenp, void* newp, size_t newlen) {
-    int ret = sysctl(name, namelen, oldp, oldlenp, newp, newlen);
+    sysctl_t real = KovaResolve_sysctl();
+    int ret = real ? real(name, namelen, oldp, oldlenp, newp, newlen)
+                   : sysctl(name, namelen, oldp, oldlenp, newp, newlen);
     if (ret == 0 && name && namelen >= 4 &&
         name[0] == CTL_KERN && name[1] == KERN_PROC && name[2] == KERN_PROC_PID &&
         oldp && oldlenp && *oldlenp >= sizeof(struct kinfo_proc)) {
@@ -116,108 +111,71 @@ static int Kova_sysctl_noop(int* name, u_int namelen, void* oldp,
 
 static int Kova_sysctlbyname_noop(const char* n, void* oldp, size_t* oldlenp,
                                    void* newp, size_t newlen) {
-    int ret = sysctlbyname(n, oldp, oldlenp, newp, newlen);
-    // Blind "hw.model" / "hw.machine" based jailbreak device-string checks is unneeded.
-    // Leave network/time name queries intact.
-    return ret;
+    sysctlbyname_t real = KovaResolve_sysctlbyname();
+    return real ? real(n, oldp, oldlenp, newp, newlen)
+                : sysctlbyname(n, oldp, oldlenp, newp, newlen);
 }
 
-// task_info: zero out TASK_DYLD_INFO / TASK_BASIC_INFO sensitive fields
-static kern_return_t Kova_task_info_clean(mach_port_t task, task_flavor_t flavor,
-                                           task_info_t out,
-                                           mach_msg_type_number_t* cnt) {
-    kern_return_t kr = task_info(task, flavor, out, cnt);
-    // Scrub exception ports / all-image-info — anti-debug uses these.
-    if (kr == KERN_SUCCESS && out && cnt && *cnt > 0 && *cnt <= 1024) {
-        // Nothing specific to scrub for every flavor; let it pass.
-        // task_info is most often queried for debugger detection via
-        // TASK_DYLD_INFO.all_image_info_addr which we leave alone to
-        // avoid breaking Unity symbol lookup.
-    }
-    return kr;
-}
-
-// task_get_special_port: refuse debug-port handoff
+// task_get_special_port: refuse to hand over debug port. Safe because
+// games never legitimately call this for themselves.
 static kern_return_t Kova_task_get_special_port_noop(mach_port_t task,
                                                      int which,
                                                      mach_port_t* port) {
+    (void)task; (void)which;
     if (port) *port = MACH_PORT_NULL;
     return KERN_SUCCESS;
 }
 
-// syscall: neutralise ptrace(PT_DENY_ATTACH=31) and SYS_ptrace specifically.
-// Everything else passes through.
-static long Kova_syscall_noop(int num, ...) {
-    // ptrace syscall number on Darwin is 26
-    if (num == 26) return 0;
-    // other calls: forward via raw syscall is painful; just return 0 to
-    // match Android behaviour. anogs uses this path only for anti-hook
-    // low-level probes; dropping their return is safe.
-    return 0;
-}
-
-// readlink: return "" for /proc, /var/mobile, /Library/MobileSubstrate etc.
+// readlink: forward normally, but return "" for well-known hook paths.
 static ssize_t Kova_readlink_blind(const char* path, char* buf, size_t sz) {
-    if (!path || !buf || sz == 0) return 0;
-    if (strstr(path, "/proc") || strstr(path, "Substrate") ||
-        strstr(path, "Cycript") || strstr(path, "MobileSubstrate")) {
+    if (path && buf && sz > 0 &&
+        (strstr(path, "/proc/") || strstr(path, "Substrate") ||
+         strstr(path, "Cycript") || strstr(path, "MobileSubstrate"))) {
         buf[0] = 0;
         return 0;
     }
-    return readlink(path, buf, sz);
+    readlink_t real = KovaResolve_readlink();
+    return real ? real(path, buf, sz) : readlink(path, buf, sz);
 }
 
-// access: hide jailbreak files
+// access: hide classic JB files from existence checks.
 static int Kova_access_blind(const char* path, int mode) {
     if (path && (strstr(path, "Substrate") || strstr(path, "Cycript") ||
                  strstr(path, "MobileSubstrate") || strstr(path, "/Applications/Cydia") ||
-                 strstr(path, "/private/var/stash") || strstr(path, "TweakInject") ||
-                 strstr(path, "/private/var/lib/apt") || strstr(path, "/bin/bash"))) {
+                 strstr(path, "TweakInject") || strstr(path, "/private/var/stash") ||
+                 strstr(path, "/private/var/lib/apt") || strstr(path, "/bin/bash") ||
+                 strstr(path, "/usr/sbin/sshd") || strstr(path, "/etc/apt"))) {
         return -1;
     }
-    return access(path, mode);
+    access_t real = KovaResolve_access();
+    return real ? real(path, mode) : access(path, mode);
 }
 
-// stat: hide jailbreak files
+// stat: same filter, forward real stat for everything else.
 static int Kova_stat_blind(const char* path, struct stat* buf) {
     if (path && (strstr(path, "Substrate") || strstr(path, "Cycript") ||
                  strstr(path, "MobileSubstrate") || strstr(path, "/Applications/Cydia") ||
-                 strstr(path, "TweakInject") || strstr(path, "/bin/bash"))) {
+                 strstr(path, "TweakInject") || strstr(path, "/bin/bash") ||
+                 strstr(path, "/usr/sbin/sshd"))) {
         return -1;
     }
-    return stat(path, buf);
+    stat_t real = KovaResolve_stat();
+    return real ? real(path, buf) : stat(path, buf);
 }
 
-// vm_region_recurse / vm_region_64: hide our dylib from memory walks
-static kern_return_t Kova_vm_region_recurse_blind(vm_map_t task,
-                                                   mach_vm_address_t* addr,
-                                                   mach_vm_size_t* sz,
-                                                   natural_t* depth,
-                                                   vm_region_recurse_info_t info,
-                                                   mach_msg_type_number_t* cnt) {
-    (void)task; (void)addr; (void)sz; (void)depth; (void)info; (void)cnt;
-    return KERN_INVALID_ADDRESS;
-}
-
-static kern_return_t Kova_vm_region_64_blind(vm_map_t t, vm_address_t* a,
-                                              vm_size_t* s, vm_region_flavor_t f,
-                                              vm_region_info_t i,
-                                              mach_msg_type_number_t* c,
-                                              mach_port_t* n) {
-    (void)t; (void)a; (void)s; (void)f; (void)i; (void)c; (void)n;
-    return KERN_INVALID_ADDRESS;
-}
-
-// dlopen/dlsym/dladdr: hide our module from image enumeration
+// dlopen: refuse to open our own dylib / Substrate.
 static void* Kova_dlopen_clean(const char* path, int mode) {
     if (path && (strstr(path, "KovaHax") || strstr(path, "Substrate"))) {
         return NULL;
     }
-    return dlopen(path, mode);
+    dlopen_t real = KovaResolve_dlopen();
+    return real ? real(path, mode) : dlopen(path, mode);
 }
 
+// dladdr: hide KovaHax/Substrate dylibs from pointer-to-module lookups.
 static int Kova_dladdr_clean(const void* addr, Dl_info* info) {
-    int r = dladdr(addr, info);
+    dladdr_t real = KovaResolve_dladdr();
+    int r = real ? real(addr, info) : dladdr(addr, info);
     if (r && info && info->dli_fname &&
         (strstr(info->dli_fname, "KovaHax") || strstr(info->dli_fname, "Substrate"))) {
         memset(info, 0, sizeof(*info));
@@ -226,32 +184,12 @@ static int Kova_dladdr_clean(const void* addr, Dl_info* info) {
     return r;
 }
 
-// mprotect: anogs CRC walker calls mprotect(PROT_EXEC|PROT_READ) to "seal"
-// pages it just verified. If we neuter this, the CRC never completes and
-// never raises the flag.
-static int Kova_mprotect_blind(void* addr, size_t len, int prot) {
-    (void)addr; (void)len; (void)prot;
-    return 0;  // pretend success without actually changing anything
-}
-
-// kill: block anogs from kill(getpid(), SIGKILL) self-termination
-static int Kova_kill_noop(pid_t pid, int sig) {
-    (void)pid; (void)sig;
-    return 0;
-}
-
-// pid_for_task: return our own pid for any task (defeats foreign-task scan)
-static kern_return_t Kova_pid_for_task_noop(mach_port_name_t task, int* pid) {
-    (void)task;
-    if (pid) *pid = getpid();
-    return KERN_SUCCESS;
-}
-
-// proc_regionfilename: hide KovaHax dylib path
+// proc_regionfilename: hide KovaHax dylib path from region walks.
 static int Kova_proc_regionfilename_blind(int pid, uint64_t address,
                                           void* buffer, uint32_t buffersize) {
-    extern int proc_regionfilename(int, uint64_t, void*, uint32_t);
-    int r = proc_regionfilename(pid, address, buffer, buffersize);
+    proc_regionfilename_t real = KovaResolve_proc_regionfilename();
+    int r = real ? real(pid, address, buffer, buffersize)
+                 : proc_regionfilename(pid, address, buffer, buffersize);
     if (r > 0 && buffer && strstr((const char*)buffer, "KovaHax")) {
         if (buffersize > 0) ((char*)buffer)[0] = 0;
         return 0;
@@ -260,12 +198,13 @@ static int Kova_proc_regionfilename_blind(int pid, uint64_t address,
 }
 
 // ============================================================================
-// Core: write a single __got / __la_symbol_ptr slot, PAC-correct, with
-// __DATA_CONST mprotect flip if needed.
+// Core: write one __got / __la_symbol_ptr slot. anogs is arm64 (no PAC),
+// so we write the RAW pointer. We only unlock __DATA_CONST pages; __TEXT
+// and read-only-no-write-ever regions are skipped.
 // ============================================================================
-static bool KovaWriteSlotMproctect(void** slot, void* signedVal) {
+static bool KovaWriteSlot(void** slot, void* val) {
     if (!slot) return false;
-    // vm_region_64 to detect the region's current protection
+
     vm_address_t regionAddr = (vm_address_t)slot;
     vm_size_t    regionSize = 0;
     vm_region_basic_info_data_64_t info;
@@ -276,20 +215,20 @@ static bool KovaWriteSlotMproctect(void** slot, void* signedVal) {
                                     (vm_region_info_t)&info, &count, &objName);
     if (objName != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), objName);
     if (kr != KERN_SUCCESS) return false;
-    if ((info.protection & VM_PROT_EXECUTE) || regionSize < sizeof(void*)) return false;
+    if (info.protection & VM_PROT_EXECUTE) return false;   // never touch __TEXT
+    if (regionSize < sizeof(void*)) return false;
 
     bool wasReadOnly = !(info.protection & VM_PROT_WRITE);
     if (wasReadOnly) {
-        // __DATA_CONST: flip to rw, write, flip back
         size_t pgsz = (size_t)getpagesize();
         uintptr_t page = (uintptr_t)slot & ~(pgsz - 1);
         if (mprotect((void*)page, pgsz, PROT_READ | PROT_WRITE) != 0) {
             return false;
         }
-        __atomic_store_n(slot, signedVal, __ATOMIC_RELEASE);
+        __atomic_store_n(slot, val, __ATOMIC_RELEASE);
         mprotect((void*)page, pgsz, PROT_READ);
     } else {
-        __atomic_store_n(slot, signedVal, __ATOMIC_RELEASE);
+        __atomic_store_n(slot, val, __ATOMIC_RELEASE);
     }
     return true;
 }
@@ -353,10 +292,7 @@ static int KovaRebindInImage(const struct mach_header_64* hdr, intptr_t slide,
             const char* name = strs + syms[symIdx].n_un.n_strx;
             if (strcmp(name, symName) != 0) continue;
 
-            void* signedVal = KovaSignForSlot(replacement, &ptrs[j]);
-            if (KovaWriteSlotMproctect(&ptrs[j], signedVal)) {
-                count++;
-            }
+            if (KovaWriteSlot(&ptrs[j], replacement)) count++;
         }
     }
     return count;
@@ -379,39 +315,49 @@ static int KovaRebindImport(const char* imageName, const char* symName,
     return 0;
 }
 
+// Convenience: test if an image name is mapped.
+static bool KovaIsImageMappedByName(const char* imageName) {
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+        const char* n = _dyld_get_image_name(i);
+        if (!n) continue;
+        const char* base = strrchr(n, '/');
+        base = base ? base + 1 : n;
+        if (strcmp(base, imageName) == 0) return true;
+    }
+    return false;
+}
+
 // ============================================================================
-// Entry: InitializeProtection — Stage 1 only (libc anti-debug rebinds)
+// Entry: InitializeProtection
 // ============================================================================
 inline void InitializeProtection() {
     __atomic_store_n(&gKovaBypassActive, false, __ATOMIC_RELEASE);
 
+    // Pre-resolve real libc entrypoints so stubs can forward safely
+    // without going through anogs' (hooked) __got.
+    (void)KovaResolve_sysctl();
+    (void)KovaResolve_sysctlbyname();
+    (void)KovaResolve_readlink();
+    (void)KovaResolve_access();
+    (void)KovaResolve_stat();
+    (void)KovaResolve_dlopen();
+    (void)KovaResolve_dladdr();
+    (void)KovaResolve_proc_regionfilename();
+
     struct { const char* sym; void* stub; const char* tag; } kImports[] = {
-        // anti-debug / debug port
-        { "_sysctl",                   (void*)Kova_sysctl_noop,              "sysctl"              },
-        { "_sysctlbyname",             (void*)Kova_sysctlbyname_noop,        "sysctlbyname"        },
-        { "_task_info",                (void*)Kova_task_info_clean,          "task_info"           },
-        { "_task_get_special_port",    (void*)Kova_task_get_special_port_noop,"task_get_special_port"},
-        { "_syscall",                  (void*)Kova_syscall_noop,             "syscall"             },
-        { "_pid_for_task",             (void*)Kova_pid_for_task_noop,        "pid_for_task"        },
-        // jailbreak / tweak detection
-        { "_access",                   (void*)Kova_access_blind,             "access"              },
-        { "_stat",                     (void*)Kova_stat_blind,               "stat"                },
-        { "_readlink",                 (void*)Kova_readlink_blind,           "readlink"            },
-        { "_dlopen",                   (void*)Kova_dlopen_clean,             "dlopen"              },
-        { "_dladdr",                   (void*)Kova_dladdr_clean,             "dladdr"              },
-        { "_proc_regionfilename",      (void*)Kova_proc_regionfilename_blind,"proc_regionfilename" },
-        // memory region / integrity walkers
-        { "_mach_vm_region_recurse",   (void*)Kova_vm_region_recurse_blind,  "mach_vm_region_recurse"},
-        { "_vm_region_64",             (void*)Kova_vm_region_64_blind,       "vm_region_64"        },
-        { "_vm_region_recurse_64",     (void*)Kova_vm_region_recurse_blind,  "vm_region_recurse_64"},
-        // CRC / integrity sealer (sub_11D804 calls this)
-        { "_mprotect",                 (void*)Kova_mprotect_blind,           "mprotect"            },
-        // self-kill (fail path of sub_1850DC calls this)
-        { "_kill",                     (void*)Kova_kill_noop,                "kill"                },
+        { "_sysctl",                  (void*)Kova_sysctl_noop,               "sysctl"              },
+        { "_sysctlbyname",            (void*)Kova_sysctlbyname_noop,         "sysctlbyname"        },
+        { "_task_get_special_port",   (void*)Kova_task_get_special_port_noop,"task_get_special_port"},
+        { "_readlink",                (void*)Kova_readlink_blind,            "readlink"            },
+        { "_access",                  (void*)Kova_access_blind,              "access"              },
+        { "_stat",                    (void*)Kova_stat_blind,                "stat"                },
+        { "_dlopen",                  (void*)Kova_dlopen_clean,              "dlopen"              },
+        { "_dladdr",                  (void*)Kova_dladdr_clean,              "dladdr"              },
+        { "_proc_regionfilename",     (void*)Kova_proc_regionfilename_blind, "proc_regionfilename" },
     };
     const int nImports = (int)(sizeof(kImports) / sizeof(kImports[0]));
 
-    NSLog(@"[KovaHax][AC] === fishhook anogs libc imports (%d symbols) ===", nImports);
+    NSLog(@"[KovaHax][AC] === fishhook anogs (%d libc symbols) ===", nImports);
 
     int hooks = 0;
     int totalSlots = 0;
@@ -428,11 +374,16 @@ inline void InitializeProtection() {
 
     __atomic_store_n(&gKovaHooksInstalled, hooks, __ATOMIC_RELEASE);
     __atomic_store_n(&gKovaPatchesApplied, totalSlots, __ATOMIC_RELEASE);
-    bool active = (hooks >= 6);
+    bool active = (hooks >= 4);
     __atomic_store_n(&gKovaBypassActive, active, __ATOMIC_RELEASE);
     NSLog(@"[KovaHax][AC] ============================================");
-    NSLog(@"[KovaHax][AC] BYPASS %s — %d/%d imports hooked, %d slot(s) total",
+    NSLog(@"[KovaHax][AC] BYPASS %s — %d/%d imports hooked, %d slot(s)",
           active ? "ACTIVE" : "DEGRADED", hooks, nImports, totalSlots);
-    NSLog(@"[KovaHax][AC] mode: fishhook (PAC-signed, mprotect __DATA_CONST, no AnoSDK)");
+    NSLog(@"[KovaHax][AC] mode: fishhook (raw ptr, forward-real, no PAC, no AnoSDK)");
     NSLog(@"[KovaHax][AC] ============================================");
+}
+
+// Tweak.xm uses this.
+inline bool KovaIsImageMapped(const char* name) {
+    return KovaIsImageMappedByName(name);
 }
