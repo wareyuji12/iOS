@@ -519,107 +519,23 @@ static int KovaRebindGlobal(const char* symName, void* replacement) {
 }
 
 // ---------------------------------------------------------------------------
-// dlsym interception — stage 2 core mechanism.
-// When the game calls dlsym for AnoSDK exports, we return our stubs.
-// This avoids any __TEXT writes entirely.
-// ---------------------------------------------------------------------------
-static void* (*sOriginal_dlsym)(void* handle, const char* symbol) = NULL;
-
-static const struct {
-    const char* name;
-    void*       stub;
-} kNeuteredExports[] = {
-    // Only ban-report retrieval. NEVER hook AnoSDKIoctl / Init / OnRecvData
-    // or OnRecvSignature — those are part of the handshake.
-    { "AnoSDKGetReportData",     (void*)Kova_AnoSDK_ReturnZero  },
-    { "AnoSDKGetReportData2",    (void*)Kova_AnoSDK_ReturnZero  },
-    { "AnoSDKGetReportData3",    (void*)Kova_AnoSDK_ReturnZero  },
-    { "AnoSDKGetReportData4",    (void*)Kova_AnoSDK_ReturnZero  },
-    { "AnoSDKDelReportData",     (void*)Kova_AnoSDK_ReturnZero  },
-    { "AnoSDKDelReportData3",    (void*)Kova_AnoSDK_ReturnZero  },
-    { "AnoSDKDelReportData4",    (void*)Kova_AnoSDK_ReturnZero  },
-};
-static const int kNeuteredCount = sizeof(kNeuteredExports) / sizeof(kNeuteredExports[0]);
-
-static void* Kova_dlsym_hook(void* handle, const char* symbol) {
-    static __thread bool sInDlsymHook = false;
-    void* (*orig)(void*, const char*) = __atomic_load_n(&sOriginal_dlsym, __ATOMIC_ACQUIRE);
-
-    if (sInDlsymHook) {
-        return (orig && orig != &Kova_dlsym_hook) ? orig(handle, symbol) : NULL;
-    }
-
-    sInDlsymHook = true;
-    void* result = NULL;
-    if (symbol) {
-        for (int i = 0; i < kNeuteredCount; i++) {
-            if (strcmp(symbol, kNeuteredExports[i].name) == 0) {
-                NSLog(@"[KovaHax][DLSYM] intercepted %s → stub", symbol);
-                sInDlsymHook = false;
-                return kNeuteredExports[i].stub;
-            }
-        }
-    }
-    if (orig && orig != &Kova_dlsym_hook) {
-        result = orig(handle, symbol);
-    }
-    sInDlsymHook = false;
-    return result;
-}
-
-// ---------------------------------------------------------------------------
-// STAGE 3 — fishhook-style __DATA rebind for anogs BAN/CRC exports.
+// Stage 2 AnoSDK dlsym hook REMOVED — caused auto-ban.
 //
-// NOTE: iOS 26 refuses __TEXT writes (AMFI kills the process). So the
-// friend's offsets for internal sub_* functions CANNOT be hooked directly
-// on non-jailbroken iOS — they have no __la_symbol_ptr entry because they
-// are static (not exported).
-//
-// The only legal hook surface on iOS is the GOT: __la_symbol_ptr and __got
-// in whichever image CALLS those functions as EXPORTED symbols. Fishhook
-// does exactly this — and it IS what KovaRebindImport already does. The
-// AnoSDK exports (AnoSDKIoctl, AnoSDKOnRecvSignature, GetReportData[1-4])
-// are the only places the ban-chain is reachable from outside anogs, and
-// our Stage-2 dlsym hook + global rebind already intercepts them.
-//
-// We keep the sub_* offsets above as reference for a future jailbroken
-// build or for anyone who ports this to Android (where mprotect works).
+// Returning 0 from GetReportData/DelReportData made the anogs server-side
+// notice the client was dropping legitimate reports and flagged the account
+// for auto-ban. ALL AnoSDK exports are now left untouched. The only bypass
+// surface we keep is Stage 1 — libc anti-debug/anti-hook rebinds in anogs
+// (sysctl, task_info, syscall, csops, etc.) which are safe and local.
 // ---------------------------------------------------------------------------
-static int KovaPatchAnogsBanAndCRC() {
-    NSLog(@"[KovaHax][TEXT] skipped — iOS forbids __TEXT writes, use dlsym hook (stage 2)");
-    return 0;
-}
 
 // ---------------------------------------------------------------------------
-// Entry: InitializeEarlyDlsymHook + InitializeProtection
-// All __DATA writes. No __TEXT modification, no vm_protect.
+// Entry: InitializeProtection — Stage 1 only (libc anti-debug rebinds)
+// All __DATA writes, PAC-signed for arm64e. No __TEXT, no vm_protect,
+// no AnoSDK hooks (they trigger auto-ban).
 // ---------------------------------------------------------------------------
-inline int InitializeEarlyDlsymHook() {
-    static dispatch_once_t sOrigOnce;
-    dispatch_once(&sOrigOnce, ^{
-        void* realDlsym = dlsym(RTLD_DEFAULT, "dlsym");
-        if (!realDlsym || realDlsym == (void*)&Kova_dlsym_hook) {
-            realDlsym = dlsym(RTLD_NEXT, "dlsym");
-        }
-        if (realDlsym && realDlsym != (void*)&Kova_dlsym_hook) {
-            __atomic_store_n(&sOriginal_dlsym,
-                             (void*(*)(void*, const char*))realDlsym,
-                             __ATOMIC_RELEASE);
-        }
-    });
-
-    void* (*orig)(void*, const char*) = __atomic_load_n(&sOriginal_dlsym, __ATOMIC_ACQUIRE);
-    if (!orig || orig == &Kova_dlsym_hook) {
-        NSLog(@"[KovaHax][AC] failed to resolve real dlsym safely — skipping _dlsym hook");
-        return 0;
-    }
-    return KovaRebindGlobal("_dlsym", (void*)Kova_dlsym_hook);
-}
-
 inline void InitializeProtection() {
     int hooks = 0;
     int skippedReadOnly = 0;
-    int dlsymHooked = 0;
     __atomic_store_n(&gKovaBypassActive, false, __ATOMIC_RELEASE);
 
     // === STAGE 1: rebind libc/Mach detection imports in anogs ================
@@ -655,34 +571,16 @@ inline void InitializeProtection() {
     __atomic_store_n(&gKovaHooksInstalled, hooks, __ATOMIC_RELEASE);
     NSLog(@"[KovaHax][AC] stage1: %d/%d imports hooked (ro skipped: %d)", hooks, nImports, skippedReadOnly);
 
-    // === STAGE 2: intercept AnoSDK export resolution ========================
-    NSLog(@"[KovaHax][AC] === STAGE 2: dlsym hook + global AnoSDK rebind ===");
-
-    dlsymHooked = InitializeEarlyDlsymHook();
-    NSLog(@"[KovaHax][AC] dlsym hooked in %d image slot(s)", dlsymHooked);
-
-    // 2c: scan all images for already-resolved AnoSDK pointers and replace
-    int alreadyResolved = 0;
-    for (int i = 0; i < kNeuteredCount; i++) {
-        char prefixed[64];
-        snprintf(prefixed, sizeof(prefixed), "_%s", kNeuteredExports[i].name);
-        int n = KovaRebindGlobal(prefixed, kNeuteredExports[i].stub);
-        if (n > 0) alreadyResolved += n;
-    }
-    NSLog(@"[KovaHax][AC] AnoSDK pre-resolved slots replaced: %d", alreadyResolved);
-
-    // === STAGE 3: (iOS skipped — __TEXT writes forbidden by AMFI) =============
-    int textPatches = KovaPatchAnogsBanAndCRC();  // stub, returns 0 on iOS
+    // Stage 2 (AnoSDK dlsym hook) and Stage 3 (__TEXT patches) REMOVED.
+    // AnoSDK hooks caused auto-ban. __TEXT patches crash on iOS 26 AMFI.
 
     // === SUMMARY ============================================================
-    int totalApplied = hooks + (dlsymHooked > 0 ? 1 : 0) + alreadyResolved + textPatches;
-    bool active = (hooks >= 4 || dlsymHooked > 0 || textPatches > 0);
-    __atomic_store_n(&gKovaPatchesApplied, totalApplied, __ATOMIC_RELEASE);
+    bool active = (hooks >= 4);
+    __atomic_store_n(&gKovaPatchesApplied, hooks, __ATOMIC_RELEASE);
     __atomic_store_n(&gKovaBypassActive, active, __ATOMIC_RELEASE);
     NSLog(@"[KovaHax][AC] ============================================");
-    NSLog(@"[KovaHax][AC] BYPASS %s — hooks:%d  dlsym:%d  sdk:%d",
-          active ? "ACTIVE" : "DEGRADED",
-          hooks, dlsymHooked, alreadyResolved);
-    NSLog(@"[KovaHax][AC] mode: __DATA direct write (no vm_protect)");
+    NSLog(@"[KovaHax][AC] BYPASS %s — libc hooks: %d (ro skipped: %d)",
+          active ? "ACTIVE" : "DEGRADED", hooks, skippedReadOnly);
+    NSLog(@"[KovaHax][AC] mode: __DATA fishhook (PAC-signed, no AnoSDK hook)");
     NSLog(@"[KovaHax][AC] ============================================");
 }

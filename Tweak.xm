@@ -62,19 +62,8 @@ static void KovaApplyPatches(void) {
     pthread_mutex_unlock(&sPatchMutex);
     return;
 #else
-    if (!sEarlyDlsymDone) {
-        sEarlyDlsymDone = true;
-        @try {
-            int early = InitializeEarlyDlsymHook();
-            if (early > 0) {
-                __atomic_store_n(&gKovaPatchesApplied, early, __ATOMIC_RELEASE);
-                __atomic_store_n(&gKovaBypassActive, true, __ATOMIC_RELEASE);
-            }
-            NSLog(@"[KovaHax][AC] early dlsym hook: %d slot(s)", early);
-        } @catch (NSException *e) {
-            NSLog(@"[KovaHax][AC] early dlsym exception: %@", e);
-        }
-    }
+    // Early dlsym hook REMOVED — AnoSDK dlsym interception caused auto-ban.
+    (void)sEarlyDlsymDone;
 
     if (!KovaIsImageMapped("anogs")) {
         NSLog(@"[KovaHax][AC] anogs not yet mapped — will retry");
