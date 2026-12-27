@@ -69,6 +69,66 @@ extern bool gKovaBypassActive;
 #define KOVA_ANOGS_SYMTAB_NSYMS             390
 #define KOVA_ANOGS_SYMTAB_STRSIZE           7280
 
+// ============================================================================
+// BAN FLAG + CRC OFFSETS — provided by friend, verified in 1.6.59 arm64 binary
+// ============================================================================
+//
+// sub_1850DC  @ 0x1850DC  FF C3 00 D1  (SUB SP, SP, #0x30)  function prologue
+//   → the ban flag check function. If it FAILS, the game is flagged.
+//   → When it fails, calls sub_129AB8 then calls AnoSDKIoctl_0.
+//
+// 0x184DCC    FF 83 01 91  (ADD SP, SP, #0x60)  mid-func instruction
+//   → the specific instruction INSIDE sub_1850DC where the ban check branches
+//   → patch this to NOP to make the check always succeed
+//
+// sub_129AB8  @ 0x129AB8  FF 43 00 D1  (SUB SP, SP, #0x10)  function prologue
+//   → called by sub_1850DC on failure — responsible for packaging ban data
+//   → NOP its prologue → RET to kill the entire ban reporting chain
+//
+// sub_11D804  @ 0x11D804  FF 03 01 D1  (SUB SP, SP, #0x40)  function prologue
+//   → CRC check function (anogs integrity table walker)
+//   → NOP → RET to disable CRC checks that detect our rebinds
+//
+#define KOVA_OFF_sub_1850DC_BAN_CHECK       0x001850DC  // ban flag check func
+#define KOVA_OFF_sub_1850DC_BRANCH          0x00184DCC  // branch inside, NOP this
+#define KOVA_OFF_sub_129AB8_BAN_REPORT      0x00129AB8  // ban reporter, kill prologue
+#define KOVA_OFF_sub_11D804_CRC_CHECK       0x0011D804  // CRC walker, kill prologue
+
+// ARM64 instruction constants for __TEXT patches
+#define KOVA_ARM64_NOP                      0xD503201Fu  // nop
+#define KOVA_ARM64_RET                      0xD65F03C0u  // ret
+#define KOVA_ARM64_MOV_W0_0                 0x52800000u  // mov w0, #0
+
+// ============================================================================
+// HOW TO FIND THESE (training notes — always do this for a new anogs version)
+// ============================================================================
+//
+// STEP 1 — Extract arm64 slice from anogs.framework/anogs:
+//   lipo -thin arm64 anogs -output anogs_arm64
+//   (or in PS: parse FAT_MAGIC 0xCAFEBABE header, extract arm64 slice at the
+//    offset given by its fat_arch entry)
+//
+// STEP 2 — Parse LC_SYMTAB for AnoSDK* exports (gives you file offsets):
+//   nm anogs_arm64 | grep AnoSDK
+//   → or in PS: walk load commands, find LC_SYMTAB (cmd=0x2),
+//     each nlist_64 is 16 bytes: strx(4) type(1) sect(1) desc(2) value(8)
+//
+// STEP 3 — Find ban/CRC functions by signature pattern:
+//   ban check functions:   look for calls to AnoSDKIoctl in disassembly
+//   CRC walkers:           look for XOR/AND loops over 256-entry tables
+//   anti-debug:            look for sysctl(CTL_KERN,KERN_PROC,KERN_PROC_PID)
+//   anti-hook:             look for strings "inline_hook_opcode_dismatch" etc.
+//
+// STEP 4 — Verify a candidate is a function start:
+//   ARM64 prologue is almost always "FF xx xx D1" (SUB SP, SP, #imm)
+//   ARM64 epilogue is          "FF xx xx 91" (ADD SP, SP, #imm) + RET
+//
+// STEP 5 — For string-based detection functions:
+//   find the string in __cstring, then scan __TEXT for ADRP+ADD pair whose
+//   target address equals (string offset + anogs base). That's the detection
+//   function that loads the error message.
+// ============================================================================
+
 // ---------------------------------------------------------------------------
 // Replacement stubs — anogs anti-debug / anti-hook / detection paths.
 // Signatures match the libc/Mach originals so calling convention is safe.
@@ -484,6 +544,70 @@ static void* Kova_dlsym_hook(void* handle, const char* symbol) {
 }
 
 // ---------------------------------------------------------------------------
+// STAGE 3 — __TEXT patches on anogs ban/CRC functions (friend's offsets)
+//
+// These targets live in anogs __TEXT. On non-jailbroken iOS we use
+// vm_protect(VM_PROT_READ|VM_PROT_WRITE|VM_PROT_COPY) which creates a private
+// COW page for this process — the real signed page on disk is not touched,
+// so AMFI's code-signing monitor does not SIGKILL us. If VM_PROT_COPY is
+// refused (iOS 26 may lock it), each patch skips cleanly and the __DATA
+// bypass still runs.
+// ---------------------------------------------------------------------------
+static uintptr_t KovaFindAnogsBase() {
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+        const char* name = _dyld_get_image_name(i);
+        if (!name) continue;
+        const char* base = strrchr(name, '/');
+        base = base ? base + 1 : name;
+        if (strcmp(base, "anogs") == 0) {
+            const struct mach_header* mh = _dyld_get_image_header(i);
+            if (mh) return (uintptr_t)mh;
+        }
+    }
+    return 0;
+}
+
+static bool KovaPatchText4(uintptr_t vmaddr, uint32_t insn, const char* tag) {
+    vm_address_t page   = vmaddr & ~((uintptr_t)PAGE_SIZE - 1);
+    kern_return_t kr = vm_protect(mach_task_self(), page, PAGE_SIZE, FALSE,
+                                   VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+    if (kr != KERN_SUCCESS) {
+        NSLog(@"[KovaHax][TEXT] %-24s  vm_protect(WRITE|COPY) refused kr=%d", tag, kr);
+        return false;
+    }
+    *(volatile uint32_t*)vmaddr = insn;
+    __builtin___clear_cache((char*)vmaddr, (char*)(vmaddr + 4));
+    vm_protect(mach_task_self(), page, PAGE_SIZE, FALSE,
+               VM_PROT_READ | VM_PROT_EXECUTE);
+    NSLog(@"[KovaHax][TEXT] %-24s  patched @ 0x%lx", tag, (unsigned long)vmaddr);
+    return true;
+}
+
+static int KovaPatchAnogsBanAndCRC() {
+    uintptr_t base = KovaFindAnogsBase();
+    if (!base) {
+        NSLog(@"[KovaHax][TEXT] anogs not mapped yet — skipping __TEXT patches");
+        return 0;
+    }
+    NSLog(@"[KovaHax][TEXT] anogs base: 0x%lx", (unsigned long)base);
+
+    int n = 0;
+    // Patch 1: sub_1850DC prologue → RET (kill ban flag check)
+    if (KovaPatchText4(base + KOVA_OFF_sub_1850DC_BAN_CHECK,
+                       KOVA_ARM64_RET, "sub_1850DC ban_check")) n++;
+    // Patch 2: 0x184DCC branch → NOP (make check always pass)
+    if (KovaPatchText4(base + KOVA_OFF_sub_1850DC_BRANCH,
+                       KOVA_ARM64_NOP, "sub_1850DC branch")) n++;
+    // Patch 3: sub_129AB8 prologue → RET (kill ban reporter)
+    if (KovaPatchText4(base + KOVA_OFF_sub_129AB8_BAN_REPORT,
+                       KOVA_ARM64_RET, "sub_129AB8 ban_report")) n++;
+    // Patch 4: sub_11D804 prologue → RET (kill CRC walker)
+    if (KovaPatchText4(base + KOVA_OFF_sub_11D804_CRC_CHECK,
+                       KOVA_ARM64_RET, "sub_11D804 crc_check")) n++;
+    return n;
+}
+
+// ---------------------------------------------------------------------------
 // Entry: InitializeEarlyDlsymHook + InitializeProtection
 // All __DATA writes. No __TEXT modification, no vm_protect.
 // ---------------------------------------------------------------------------
@@ -564,9 +688,14 @@ inline void InitializeProtection() {
     }
     NSLog(@"[KovaHax][AC] AnoSDK pre-resolved slots replaced: %d", alreadyResolved);
 
+    // === STAGE 3: __TEXT patches on anogs ban/CRC functions (friend's offsets) ==
+    NSLog(@"[KovaHax][AC] === STAGE 3: __TEXT ban/CRC NOP patches ===");
+    int textPatches = KovaPatchAnogsBanAndCRC();
+    NSLog(@"[KovaHax][AC] stage3: %d __TEXT patches applied", textPatches);
+
     // === SUMMARY ============================================================
-    int totalApplied = hooks + (dlsymHooked > 0 ? 1 : 0) + alreadyResolved;
-    bool active = (hooks >= 4 || dlsymHooked > 0);
+    int totalApplied = hooks + (dlsymHooked > 0 ? 1 : 0) + alreadyResolved + textPatches;
+    bool active = (hooks >= 4 || dlsymHooked > 0 || textPatches > 0);
     __atomic_store_n(&gKovaPatchesApplied, totalApplied, __ATOMIC_RELEASE);
     __atomic_store_n(&gKovaBypassActive, active, __ATOMIC_RELEASE);
     NSLog(@"[KovaHax][AC] ============================================");
