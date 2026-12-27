@@ -104,8 +104,9 @@ void Draw() {
                                        "anogs mapped : %s", mapped ? "YES" : "NO");
                     ImGui::TextColored(gKovaBypassActive ? ImVec4(0.2f, 0.9f, 0.3f, 1.f) : ImVec4(0.9f, 0.6f, 0.2f, 1.f),
                                        "bypass       : %s", gKovaBypassActive ? "ACTIVE" : "DEGRADED");
-                    ImGui::Text("hooks        : %d / 13", gKovaHooksInstalled);
-                    ImGui::Text("total patches: %d", gKovaPatchesApplied);
+                    ImGui::Text("import hooks : %d / 16", gKovaHooksInstalled);
+                    ImGui::Text("total swaps  : %d", gKovaPatchesApplied);
+                    ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.f, 1.f), "mode: __DATA only (no __TEXT writes)");
 #ifdef KOVA_SAFE_MODE
                     ImGui::Text("SAFE_MODE    : %s", (KOVA_SAFE_MODE ? "ON (skipped)" : "OFF (live)"));
 #endif

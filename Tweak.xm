@@ -14,7 +14,7 @@
 
 // Phase gating flags
 #ifndef KOVA_SAFE_MODE
-#define KOVA_SAFE_MODE 1               // 1 = skip anogs patches
+#define KOVA_SAFE_MODE 0               // 0 = live bypass
 #endif
 
 static dispatch_once_t sPatchOnce;
