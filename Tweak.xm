@@ -6,6 +6,7 @@
 #import <UIKit/UIKit.h>
 #import <os/log.h>
 #import <dlfcn.h>
+#import <string.h>
 #import "KittyMemory/KittyMemory.h"
 #import "KittyMemory/MemoryPatch.h"
 #import "Bypass.h"
@@ -17,10 +18,11 @@
 #endif
 
 static dispatch_once_t sPatchOnce;
-static dispatch_once_t sUiOnce;
 static dispatch_once_t sLoadLogOnce;
-BOOL  gKovaAnogsMapped = NO;
-int   gKovaPatchesApplied = 0;
+extern "C" {
+    bool gKovaAnogsMapped = false;
+    int  gKovaPatchesApplied = 0;
+}
 
 // Phase 0.3: Load proof — fires once, as early as possible.
 static void KovaLoadProof(void) {
@@ -42,7 +44,7 @@ static void KovaApplyPatches(void) {
 #if KOVA_SAFE_MODE
     dispatch_once(&sPatchOnce, ^{
         NSLog(@"[KovaHax][AC] SAFE_MODE=1 — all anogs patches skipped");
-        gKovaAnogsMapped = NO;
+        gKovaAnogsMapped = false;
         gKovaPatchesApplied = 0;
     });
 #else
@@ -54,11 +56,10 @@ static void KovaApplyPatches(void) {
             sPatchOnce = 0;
             return;
         }
-        gKovaAnogsMapped = YES;
+        gKovaAnogsMapped = true;
         NSLog(@"[KovaHax][AC] anogs mapped at %p — applying patches...", h);
         @try {
             InitializeProtection();
-            gKovaPatchesApplied = 14; // count maintained in Bypass.h
             NSLog(@"[KovaHax][AC] patches applied: %d", gKovaPatchesApplied);
         } @catch (NSException *e) {
             NSLog(@"[KovaHax][AC] patch exception: %@", e);
@@ -67,22 +68,19 @@ static void KovaApplyPatches(void) {
 #endif
 }
 
-static void KovaBringUpUI(void) {
-    dispatch_once(&sUiOnce, ^{
-        if (![UIApplication sharedApplication]) {
-            NSLog(@"[KovaHax][UI] UIApplication not ready, retry later");
-            sUiOnce = 0;
-            return;
-        }
-        NSLog(@"[KovaHax][UI] UIApplication ready — booting overlay");
-        [[KovaOverlay shared] boot];
-    });
+static void KovaBringUpUI(const char* src) {
+    if (![UIApplication sharedApplication]) {
+        NSLog(@"[KovaHax][UI] UIApplication not ready (%s), retry later", src);
+        return;
+    }
+    BOOL allowNoScene = (src && strcmp(src, "t+5.0s") == 0);
+    [[KovaOverlay shared] bootAllowingNoScene:allowNoScene];
 }
 
 static void KovaTick(const char* src) {
     NSLog(@"[KovaHax][tick] source=%s", src);
     KovaApplyPatches();
-    KovaBringUpUI();
+    KovaBringUpUI(src);
 }
 
 __attribute__((constructor))
@@ -101,10 +99,16 @@ static void KovaInit(void) {
         [[NSNotificationCenter defaultCenter]
             addObserverForName:UIApplicationDidFinishLaunchingNotification
                         object:nil queue:nil
-                    usingBlock:^(NSNotification *n) { KovaTick("DidFinishLaunching"); }];
+                    usingBlock:^(NSNotification *n) { (void)n; KovaTick("DidFinishLaunching"); }];
         [[NSNotificationCenter defaultCenter]
             addObserverForName:UIApplicationDidBecomeActiveNotification
                         object:nil queue:nil
-                    usingBlock:^(NSNotification *n) { KovaTick("DidBecomeActive"); }];
+                    usingBlock:^(NSNotification *n) { (void)n; KovaTick("DidBecomeActive"); }];
+        if (@available(iOS 13.0, *)) {
+            [[NSNotificationCenter defaultCenter]
+                addObserverForName:UISceneDidActivateNotification
+                            object:nil queue:nil
+                        usingBlock:^(NSNotification *n) { (void)n; KovaTick("SceneDidActivate"); }];
+        }
     }
 }

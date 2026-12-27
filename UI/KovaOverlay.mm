@@ -27,11 +27,11 @@
 @implementation KovaWindow
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     // Always let the toggle button receive touches
-    if (self.toggleButton) {
+    if (self.toggleButton && !self.toggleButton.hidden && self.toggleButton.alpha > 0.01) {
         UIView *btnHit = [self.toggleButton hitTest:[self convertPoint:point toView:self.toggleButton] withEvent:event];
         if (btnHit) return btnHit;
     }
-    if (!self.menuActive) return nil;  // menu closed → passthrough
+    if (!self.menuActive) return nil;  // menu closed -> passthrough
     UIView *hit = [super hitTest:point withEvent:event];
     if (hit == self || hit == self.rootViewController.view) return nil;
     return hit;
@@ -39,14 +39,84 @@
 @end
 
 // ---------------------------------------------------------------------------
+// KovaOverlayViewController: keeps overlay controls anchored after rotation
+// and aligns status-bar / orientation behavior with the game window.
+// ---------------------------------------------------------------------------
+@interface KovaOverlayViewController : UIViewController
+@property (nonatomic, weak) UIWindow *ownerWindow;
+@property (nonatomic, weak) UIButton *toggleButton;
+@property (nonatomic, weak) UILabel *cornerLabel;
+@property (nonatomic, assign) BOOL toggleMovedByUser;
+@end
+
+@implementation KovaOverlayViewController
+
+- (UIViewController *)gameRootViewController {
+    UIWindow *owner = self.ownerWindow ? self.ownerWindow : self.viewIfLoaded.window;
+    if (@available(iOS 13.0, *)) {
+        UIWindowScene *scene = owner.windowScene;
+        if (scene) {
+            for (UIWindow *w in scene.windows) {
+                if (w != owner && !w.hidden && w.rootViewController && w.rootViewController != self) {
+                    return w.rootViewController;
+                }
+            }
+        }
+    }
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w != owner && !w.hidden && w.rootViewController && w.rootViewController != self) {
+            return w.rootViewController;
+        }
+    }
+    return nil;
+}
+
+- (BOOL)prefersStatusBarHidden {
+    UIViewController *gameVC = [self gameRootViewController];
+    return gameVC ? [gameVC prefersStatusBarHidden] : YES;
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    UIViewController *gameVC = [self gameRootViewController];
+    return gameVC ? [gameVC supportedInterfaceOrientations] : UIInterfaceOrientationMaskAll;
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGRect b = self.view.bounds;
+    if (b.size.width <= 0 || b.size.height <= 0) return;
+
+    if (self.cornerLabel) {
+        CGFloat w = fmin((CGFloat)280.0, b.size.width - (CGFloat)40.0);
+        self.cornerLabel.frame = CGRectMake(20.0, fmax((CGFloat)20.0, b.size.height - (CGFloat)56.0), w, 34.0);
+    }
+
+    if (self.toggleButton) {
+        if (!self.toggleMovedByUser) {
+            self.toggleButton.frame = CGRectMake(fmax((CGFloat)16.0, b.size.width - (CGFloat)86.0), 90.0, 70.0, 70.0);
+        } else {
+            CGPoint c = self.toggleButton.center;
+            CGFloat halfW = self.toggleButton.bounds.size.width * 0.5;
+            CGFloat halfH = self.toggleButton.bounds.size.height * 0.5;
+            c.x = fmin(fmax(c.x, halfW), fmax(halfW, b.size.width - halfW));
+            c.y = fmin(fmax(c.y, halfH), fmax(halfH, b.size.height - halfH));
+            self.toggleButton.center = c;
+        }
+    }
+}
+
+@end
+
+// ---------------------------------------------------------------------------
 // KovaMetalView: our ImGui renderer. Guards every draw against missing
-// context / rpd / drawable. Draws a 60-frame "KovaHax LOADED" banner to
+// context / rpd / drawable. Draws a 120-frame "KovaHax LOADED" banner to
 // verify the render pipeline worked at least once.
 // ---------------------------------------------------------------------------
 @interface KovaMetalView : MTKView <MTKViewDelegate>
 @property (nonatomic, strong) id<MTLCommandQueue> queue;
 @property (nonatomic, assign) BOOL ready;
 @property (nonatomic, assign) int  frameCount;
+@property (nonatomic, assign) CGFloat uiScale;
 @end
 
 // ---------------------------------------------------------------------------
@@ -54,7 +124,7 @@
 // ---------------------------------------------------------------------------
 @interface KovaOverlay () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) KovaWindow *window;
-@property (nonatomic, strong) UIViewController *vc;
+@property (nonatomic, strong) KovaOverlayViewController *vc;
 @property (nonatomic, strong) KovaMetalView *view;
 @property (nonatomic, strong) UIButton *toggle;
 @property (nonatomic, assign) BOOL booted;
@@ -85,16 +155,45 @@
     return nil;
 }
 
+- (void)attachSceneIfNeeded {
+    if (@available(iOS 13.0, *)) {
+        if (self.window && !self.window.windowScene) {
+            UIWindowScene *scene = [self activeScene];
+            if (scene) {
+                self.window.windowScene = scene;
+                self.window.frame = scene.coordinateSpace.bounds;
+                NSLog(@"[KovaHax][UI] attached late UIWindowScene");
+            }
+        }
+    }
+}
+
 - (void)boot {
-    if (self.booted) { NSLog(@"[KovaHax][UI] already booted"); return; }
+    [self bootAllowingNoScene:NO];
+}
+
+- (void)bootAllowingNoScene:(BOOL)allowNoScene {
+    if (self.booted) {
+        [self attachSceneIfNeeded];
+        NSLog(@"[KovaHax][UI] already booted");
+        return;
+    }
     if (![NSThread isMainThread]) {
         NSLog(@"[KovaHax][UI] not main thread, redispatching");
-        dispatch_async(dispatch_get_main_queue(), ^{ [self boot]; });
+        dispatch_async(dispatch_get_main_queue(), ^{ [self bootAllowingNoScene:allowNoScene]; });
         return;
     }
     if (![UIApplication sharedApplication]) {
         NSLog(@"[KovaHax][UI] boot: UIApplication unavailable");
         return;
+    }
+
+    UIWindowScene *scene = [self activeScene];
+    if (@available(iOS 13.0, *)) {
+        if (!scene && !allowNoScene) {
+            NSLog(@"[KovaHax][UI] no UIWindowScene connected yet — waiting for scene activation");
+            return;
+        }
     }
 
     // Phase 1.3: Metal device
@@ -104,8 +203,13 @@
         return;
     }
 
-    CGRect bounds = [UIScreen mainScreen].bounds;
-    CGFloat sscale = [UIScreen mainScreen].scale;
+    CGRect bounds = scene ? scene.coordinateSpace.bounds : [UIScreen mainScreen].bounds;
+    CGFloat sscale = (scene ? scene.screen.scale : [UIScreen mainScreen].scale);
+    if (sscale <= 0.0) sscale = 1.0;
+    if (bounds.size.width <= 0.0 || bounds.size.height <= 0.0) {
+        NSLog(@"[KovaHax][UI] screen bounds zero — retrying later");
+        return;
+    }
     NSLog(@"[KovaHax][UI] boot — screen %.0fx%.0f pt, scale %.1f", bounds.size.width, bounds.size.height, sscale);
 
     // ------------------- ImGui init (BEFORE Metal view starts drawing) -------------------
@@ -116,20 +220,23 @@
     io.LogFilename = NULL;
     io.ConfigFlags |= ImGuiConfigFlags_IsTouchScreen;
 
-    // DisplaySize MUST match touch coordinate space. Metal drawable is in pixels;
-    // iOS touches are in points. We render in pixels and scale touches up in
-    // imgui_impl_ios.mm.
-    io.DisplaySize = ImVec2(bounds.size.width * sscale, bounds.size.height * sscale);
-    io.DisplayFramebufferScale = ImVec2(1.f, 1.f);
+    // DisplaySize matches Metal drawable pixel dimensions; KovaTouchCatcher maps
+    // UIKit points to DisplaySize dynamically.
+    io.DisplaySize = ImVec2((float)(bounds.size.width * sscale), (float)(bounds.size.height * sscale));
+    io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
 
-    // Default font is fine for Phase 1
-    io.Fonts->AddFontDefault();
+    // Rasterize crisp Retina font directly at scaled pixel size so FontGlobalScale stays 1.0f.
+    ImFontConfig fontCfg;
+    fontCfg.SizePixels = roundf(14.0f * (float)sscale);
+    fontCfg.OversampleH = 2;
+    fontCfg.OversampleV = 1;
+    fontCfg.PixelSnapH = true;
+    io.Fonts->AddFontDefault(&fontCfg);
     io.Fonts->Build();
 
-    // Set reasonable style scale for Retina
     ImGuiStyle& style = ImGui::GetStyle();
-    style.ScaleAllSizes(sscale);
-    io.FontGlobalScale = sscale;
+    style.ScaleAllSizes((float)sscale);
+    io.FontGlobalScale = 1.0f;
 
     ImGui_ImplMetal_Init(device);
 
@@ -137,7 +244,6 @@
           io.DisplaySize.x, io.DisplaySize.y);
 
     // ------------------- Window + scene -------------------
-    UIWindowScene *scene = [self activeScene];
     KovaWindow *w = nil;
     if (scene) {
         if (@available(iOS 13.0, *)) {
@@ -148,7 +254,7 @@
     }
     if (!w) {
         w = [[KovaWindow alloc] initWithFrame:bounds];
-        NSLog(@"[KovaHax][UI] window created frame-only (no scene)");
+        NSLog(@"[KovaHax][UI] window created frame-only (no scene fallback)");
     }
     w.windowLevel = UIWindowLevelStatusBar + 100;
     w.backgroundColor = [UIColor clearColor];
@@ -156,13 +262,16 @@
     w.menuActive = NO;  // start closed; user opens via button
     w.userInteractionEnabled = YES;
 
-    UIViewController *vc = [UIViewController new];
+    KovaOverlayViewController *vc = [KovaOverlayViewController new];
+    vc.ownerWindow = w;
+    vc.view.frame = bounds;
     vc.view.backgroundColor = [UIColor clearColor];
     vc.view.opaque = NO;
     w.rootViewController = vc;
 
     // ------------------- UIKit diagnostic banner (Phase 1.1) -------------------
-    UILabel *banner = [[UILabel alloc] initWithFrame:CGRectMake(20, 80, 420, 60)];
+    CGFloat bannerW = fmin((CGFloat)420.0, bounds.size.width - (CGFloat)40.0);
+    UILabel *banner = [[UILabel alloc] initWithFrame:CGRectMake(20, 80, bannerW, 60)];
     banner.text = @"KovaHax ACTIVE";
     banner.textColor = [UIColor whiteColor];
     banner.backgroundColor = [UIColor colorWithRed:0.71 green:0.07 blue:0.15 alpha:0.95];
@@ -170,9 +279,10 @@
     banner.textAlignment = NSTextAlignmentCenter;
     banner.layer.cornerRadius = 10;
     banner.layer.masksToBounds = YES;
+    banner.autoresizingMask = UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;
     [vc.view addSubview:banner];
 
-    UILabel *corner = [[UILabel alloc] initWithFrame:CGRectMake(20, bounds.size.height - 60, 300, 36)];
+    UILabel *corner = [[UILabel alloc] initWithFrame:CGRectMake(20, fmax((CGFloat)20.0, bounds.size.height - (CGFloat)56.0), 280, 34)];
     corner.text = @"KovaHax v4 running";
     corner.textColor = [UIColor whiteColor];
     corner.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.6];
@@ -180,11 +290,13 @@
     corner.textAlignment = NSTextAlignmentCenter;
     corner.layer.cornerRadius = 6;
     corner.layer.masksToBounds = YES;
+    corner.autoresizingMask = UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin;
     [vc.view addSubview:corner];
+    vc.cornerLabel = corner;
 
     // ------------------- Floating toggle button (Phase 1.4) -------------------
     UIButton *tb = [UIButton buttonWithType:UIButtonTypeCustom];
-    tb.frame = CGRectMake(bounds.size.width - 86, 90, 70, 70);
+    tb.frame = CGRectMake(fmax((CGFloat)16.0, bounds.size.width - (CGFloat)86.0), 90, 70, 70);
     tb.backgroundColor = [UIColor colorWithRed:0.71 green:0.07 blue:0.15 alpha:0.9];
     tb.layer.cornerRadius = 35;
     tb.layer.borderColor = [UIColor whiteColor].CGColor;
@@ -193,15 +305,17 @@
     [tb setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [tb setTitle:@"KOVA" forState:UIControlStateNormal];
     [tb addTarget:self action:@selector(toggleMenu) forControlEvents:UIControlEventTouchUpInside];
+    tb.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleBottomMargin;
     [vc.view addSubview:tb];
     // Make it draggable
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
     [tb addGestureRecognizer:pan];
     self.toggle = tb;
+    vc.toggleButton = tb;
     w.toggleButton = tb;
 
     // ------------------- Metal view (PAUSED while context initializing) -------------------
-    KovaMetalView *mv = [[KovaMetalView alloc] initWithFrame:bounds device:device];
+    KovaMetalView *mv = [[KovaMetalView alloc] initWithFrame:vc.view.bounds device:device];
     mv.queue = [device newCommandQueue];
     mv.clearColor = MTLClearColorMake(0, 0, 0, 0);
     mv.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
@@ -209,22 +323,28 @@
     mv.opaque = NO;
     mv.backgroundColor = [UIColor clearColor];
     mv.layer.opaque = NO;
+    mv.contentScaleFactor = sscale;
     mv.preferredFramesPerSecond = 60;
     mv.enableSetNeedsDisplay = NO;
     mv.paused = YES;
     mv.delegate = mv;
     mv.ready = NO;
-    mv.userInteractionEnabled = NO;  // don't intercept touches; toggle button is on VC view
+    mv.uiScale = sscale;
+    mv.userInteractionEnabled = NO;  // render only; touches go to KovaTouchCatcher on vc.view
+    mv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [vc.view insertSubview:mv belowSubview:tb];
 
-    ImGui_ImplIOS_Init(mv);
+    // Attach touch catcher directly onto vc.view (not under disabled mv) below tb
+    // so UIKit delivers touches inside ImGui windows while tb stays on top.
+    ImGui_ImplIOS_Init(vc.view);
+    [vc.view bringSubviewToFront:tb];
 
     self.window = w;
     self.vc = vc;
     self.view = mv;
 
-    // Show
-    [w makeKeyAndVisible];
+    // Show without stealing keyWindow from the game
+    w.hidden = NO;
     mv.ready = YES;
     mv.paused = NO;
     self.visible = NO;      // menu closed; banner+button still visible
@@ -234,7 +354,7 @@
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [UIView animateWithDuration:0.8 animations:^{ banner.alpha = 0.0; }
-                         completion:^(BOOL d){ [banner removeFromSuperview]; }];
+                         completion:^(BOOL d){ (void)d; [banner removeFromSuperview]; }];
     });
 
     NSLog(@"[KovaHax][UI] booted — window level %.1f, scene=%@",
@@ -249,8 +369,18 @@
 
 - (void)onPan:(UIPanGestureRecognizer *)g {
     UIView *v = g.view;
+    if (!v || !v.superview) return;
+    if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) {
+        self.vc.toggleMovedByUser = YES;
+    }
     CGPoint t = [g translationInView:v.superview];
-    v.center = CGPointMake(v.center.x + t.x, v.center.y + t.y);
+    CGPoint c = CGPointMake(v.center.x + t.x, v.center.y + t.y);
+    CGRect b = v.superview.bounds;
+    CGFloat halfW = v.bounds.size.width * 0.5;
+    CGFloat halfH = v.bounds.size.height * 0.5;
+    c.x = fmin(fmax(c.x, halfW), fmax(halfW, b.size.width - halfW));
+    c.y = fmin(fmax(c.y, halfH), fmax(halfH, b.size.height - halfH));
+    v.center = c;
     [g setTranslation:CGPointZero inView:v.superview];
 }
 
@@ -258,7 +388,7 @@
 - (void)hide { self.visible = NO;  self.window.menuActive = NO; }
 - (void)toggle { if (self.visible) [self hide]; else [self show]; }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g
-    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other { return YES; }
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other { (void)g; (void)other; return YES; }
 
 @end
 
@@ -277,23 +407,30 @@
 
     id<MTLCommandBuffer> cb = [self.queue commandBuffer];
     id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    if (!cb || !enc) return;
 
     ImGui_ImplMetal_NewFrame(rpd);
     ImGui_ImplIOS_NewFrame();
     ImGui::NewFrame();
 
-    // 60-frame "KovaHax LOADED" banner (drawn into the foreground draw list so
+    // 120-frame (~2s) "KovaHax LOADED" banner (drawn into the foreground draw list so
     // it shows over everything). Independent proof that Metal + ImGui works.
     self.frameCount++;
-    if (self.frameCount < 60) {
+    if (self.frameCount < 120) {
         ImDrawList *dl = ImGui::GetForegroundDrawList();
         ImGuiIO &io = ImGui::GetIO();
+        float s = (float)(self.uiScale > 0.0 ? self.uiScale : 1.0);
+        const char *msg = "KovaHax LOADED";
+        ImVec2 ts = ImGui::CalcTextSize(msg);
+        float padX = 28.0f * s;
+        float padY = 16.0f * s;
         float cx = io.DisplaySize.x * 0.5f;
         float cy = io.DisplaySize.y * 0.5f;
-        dl->AddRectFilled(ImVec2(cx - 240, cy - 60), ImVec2(cx + 240, cy + 60),
-                          IM_COL32(181, 18, 39, 230), 12.0f);
-        dl->AddText(ImVec2(cx - 110, cy - 10), IM_COL32(255, 255, 255, 255),
-                    "KovaHax LOADED");
+        dl->AddRectFilled(ImVec2(cx - ts.x * 0.5f - padX, cy - ts.y * 0.5f - padY),
+                          ImVec2(cx + ts.x * 0.5f + padX, cy + ts.y * 0.5f + padY),
+                          IM_COL32(181, 18, 39, 230), 10.0f * s);
+        dl->AddText(ImVec2(cx - ts.x * 0.5f, cy - ts.y * 0.5f),
+                    IM_COL32(255, 255, 255, 255), msg);
     }
 
     // Phase 2 + 3: ESP + aimbot FOV draw into background draw list, EVERY frame
@@ -317,9 +454,11 @@
 }
 
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {
+    (void)view;
     if (!ImGui::GetCurrentContext()) return;
+    if (size.width <= 0 || size.height <= 0) return;
     ImGuiIO& io = ImGui::GetIO();
-    io.DisplaySize = ImVec2(size.width, size.height);
+    io.DisplaySize = ImVec2((float)size.width, (float)size.height);
 }
 
 @end

@@ -15,7 +15,13 @@
 #import <Foundation/Foundation.h>
 
 // Number of patches considered "applied" when every Modify() returned true.
+#ifdef __cplusplus
+extern "C" {
+#endif
 extern int gKovaPatchesApplied;
+#ifdef __cplusplus
+}
+#endif
 
 // Each patch returns true on success, false on failure.
 // Logs category + offset for console debugging.

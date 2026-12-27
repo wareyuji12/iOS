@@ -4,6 +4,7 @@
 #include "../ImGui/imgui.h"
 #include "../Hacks/Hacks.h"
 #include <cmath>
+#include <cstdio>
 #include <algorithm>
 
 namespace ESP {

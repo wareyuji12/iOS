@@ -6,7 +6,8 @@
 
 @interface KovaOverlay : NSObject
 + (instancetype)shared;
-- (void)boot;         // one-shot: create window, renderer, menu
+- (void)boot;                                   // retries cleanly until UIWindowScene is available
+- (void)bootAllowingNoScene:(BOOL)allowNoScene; // fallback boot when scene list stays empty
 - (void)show;
 - (void)hide;
 - (void)toggle;
