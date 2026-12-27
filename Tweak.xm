@@ -6,6 +6,7 @@
 #import <UIKit/UIKit.h>
 #import <os/log.h>
 #import <dlfcn.h>
+#import <pthread.h>
 #import <string.h>
 #import "Bypass.h"
 #import "UI/KovaOverlay.h"
@@ -15,8 +16,9 @@
 #define KOVA_SAFE_MODE 0               // 0 = live bypass
 #endif
 
-static BOOL sPatchesDone = NO;
-static BOOL sEarlyDlsymDone = NO;
+static bool sPatchesDone = false;
+static bool sEarlyDlsymDone = false;
+static pthread_mutex_t sPatchMutex = PTHREAD_MUTEX_INITIALIZER;
 static dispatch_once_t sLoadLogOnce;
 extern "C" {
     bool gKovaAnogsMapped = false;
@@ -42,20 +44,31 @@ static void KovaLoadProof(void) {
 }
 
 static void KovaApplyPatches(void) {
-    if (sPatchesDone) return;
+    if (__atomic_load_n(&sPatchesDone, __ATOMIC_ACQUIRE)) return;
+
+    pthread_mutex_lock(&sPatchMutex);
+    if (__atomic_load_n(&sPatchesDone, __ATOMIC_RELAXED)) {
+        pthread_mutex_unlock(&sPatchMutex);
+        return;
+    }
+
 #if KOVA_SAFE_MODE
-    sPatchesDone = YES;
+    __atomic_store_n(&sPatchesDone, true, __ATOMIC_RELEASE);
+    __atomic_store_n(&gKovaAnogsMapped, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&gKovaPatchesApplied, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&gKovaHooksInstalled, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&gKovaBypassActive, false, __ATOMIC_RELEASE);
     NSLog(@"[KovaHax][AC] SAFE_MODE=1 — all anogs patches skipped");
-    gKovaAnogsMapped = false;
-    gKovaPatchesApplied = 0;
+    pthread_mutex_unlock(&sPatchMutex);
+    return;
 #else
     if (!sEarlyDlsymDone) {
-        sEarlyDlsymDone = YES;
+        sEarlyDlsymDone = true;
         @try {
             int early = InitializeEarlyDlsymHook();
             if (early > 0) {
-                gKovaPatchesApplied = early;
-                gKovaBypassActive = true;
+                __atomic_store_n(&gKovaPatchesApplied, early, __ATOMIC_RELEASE);
+                __atomic_store_n(&gKovaBypassActive, true, __ATOMIC_RELEASE);
             }
             NSLog(@"[KovaHax][AC] early dlsym hook: %d slot(s)", early);
         } @catch (NSException *e) {
@@ -63,22 +76,23 @@ static void KovaApplyPatches(void) {
         }
     }
 
-    BOOL mapped = KovaIsImageMapped("anogs") ||
-                  (dlopen("@executable_path/Frameworks/anogs.framework/anogs",
-                          RTLD_NOW | RTLD_NOLOAD) != NULL);
-    if (!mapped) {
+    if (!KovaIsImageMapped("anogs")) {
         NSLog(@"[KovaHax][AC] anogs not yet mapped — will retry");
+        pthread_mutex_unlock(&sPatchMutex);
         return;
     }
-    sPatchesDone = YES;
-    gKovaAnogsMapped = true;
+
+    __atomic_store_n(&sPatchesDone, true, __ATOMIC_RELEASE);
+    __atomic_store_n(&gKovaAnogsMapped, true, __ATOMIC_RELEASE);
     NSLog(@"[KovaHax][AC] anogs mapped — applying __DATA bypass...");
     @try {
         InitializeProtection();
-        NSLog(@"[KovaHax][AC] patches applied: %d", gKovaPatchesApplied);
+        NSLog(@"[KovaHax][AC] patches applied: %d",
+              __atomic_load_n(&gKovaPatchesApplied, __ATOMIC_RELAXED));
     } @catch (NSException *e) {
         NSLog(@"[KovaHax][AC] patch exception: %@", e);
     }
+    pthread_mutex_unlock(&sPatchMutex);
 #endif
 }
 
@@ -102,8 +116,10 @@ static void KovaInit(void) {
     @autoreleasepool {
         KovaLoadProof();
         KovaApplyPatches();
-        NSLog(@"[KovaHax] scheduling init ticks (0.5s, 2.0s, 5.0s, 10.0s, notifications)");
+        NSLog(@"[KovaHax] scheduling init ticks (0.1s, 0.5s, 2.0s, 5.0s, 10.0s, notifications)");
 
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ KovaApplyPatches(); });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ KovaTick("t+0.5s"); });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
