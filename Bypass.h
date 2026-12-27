@@ -498,13 +498,16 @@ static bool KovaIsImageMappedByName(const char* imageName) {
 }
 
 // ============================================================================
-// Entry: InitializeProtection
+// Entry: InitializeProtection — kemhour-style GLOBAL cloak.
+//
+// Kemhour's approach (confirmed from his binary): does NOT hook anogs at all.
+// Instead rebinds a small set of dyld/libc enum APIs across EVERY loaded image
+// (codm + anogs + anort + MSDK* + libSystem callers). Anogs is anti-detection,
+// not anti-tamper — hide from dyld enum → anogs never sees us → done.
 // ============================================================================
 inline void InitializeProtection() {
     __atomic_store_n(&gKovaBypassActive, false, __ATOMIC_RELEASE);
 
-    // Pre-resolve real libc entrypoints so stubs can forward safely
-    // without going through anogs' (hooked) __got.
     (void)KovaResolve_sysctl();
     (void)KovaResolve_sysctlbyname();
     (void)KovaResolve_readlink();
@@ -515,60 +518,77 @@ inline void InitializeProtection() {
     (void)KovaResolve_proc_regionfilename();
     (void)KovaResolve_fopen();
     (void)KovaResolve_open();
-    (void)KovaResolve_mach_vm_region_recurse();
-    KovaComputeSelfRange();   // learn our own dylib's base + size
+    KovaComputeSelfRange();
     NSLog(@"[sys][AC] self dylib range: 0x%lx + %zu bytes",
           (unsigned long)sKovaSelfBase, sKovaSelfSize);
 
+    // Minimal cloak surface (kemhour's exact import list).
     struct { const char* sym; void* stub; const char* tag; } kImports[] = {
-        // anti-debug — forward real, only scrub P_TRACED
-        { "_sysctl",                       (void*)Kova_sysctl_noop,                     "sysctl"              },
-        { "_sysctlbyname",                 (void*)Kova_sysctlbyname_noop,               "sysctlbyname"        },
-        // JB / tweak file detection — filter known JB paths
-        { "_readlink",                     (void*)Kova_readlink_blind,                  "readlink"            },
-        { "_access",                       (void*)Kova_access_blind,                    "access"              },
-        { "_stat",                         (void*)Kova_stat_blind,                      "stat"                },
-        { "_fopen",                        (void*)Kova_fopen_clean,                     "fopen"               },
-        { "_open",                         (void*)Kova_open_clean,                      "open"                },
-        // dlopen / dladdr — hide KovaHax dylib
-        { "_dlopen",                       (void*)Kova_dlopen_clean,                    "dlopen"              },
-        { "_dladdr",                       (void*)Kova_dladdr_clean,                    "dladdr"              },
-        { "_proc_regionfilename",          (void*)Kova_proc_regionfilename_blind,       "proc_regionfilename" },
-        // dyld enumeration cloak — HIDE our dylib from image walks
-        { "__dyld_image_count",            (void*)Kova_dyld_image_count_cloaked,        "dyld_image_count"    },
-        { "__dyld_get_image_name",         (void*)Kova_dyld_get_image_name_cloaked,     "dyld_get_image_name" },
-        { "__dyld_get_image_header",       (void*)Kova_dyld_get_image_header_cloaked,   "dyld_get_image_header"},
-        { "__dyld_get_image_vmaddr_slide", (void*)Kova_dyld_get_image_vmaddr_slide_cloaked,"dyld_get_image_vmaddr_slide"},
-        { "_dyld_image_header_containing_address",(void*)Kova_dyld_image_header_for_addr,"dyld_image_header_containing_address"},
-        // DROPPED (caused hang):
-        //   _task_get_special_port       → returning NULL made anogs mach_msg spin
-        //   _mach_vm_region_recurse smart → iteration re-entered our filter loop
+        { "_sysctl",                              (void*)Kova_sysctl_noop,                     "sysctl"              },
+        { "_sysctlbyname",                        (void*)Kova_sysctlbyname_noop,               "sysctlbyname"        },
+        { "_readlink",                            (void*)Kova_readlink_blind,                  "readlink"            },
+        { "_access",                              (void*)Kova_access_blind,                    "access"              },
+        { "_stat",                                (void*)Kova_stat_blind,                      "stat"                },
+        { "_fopen",                               (void*)Kova_fopen_clean,                     "fopen"               },
+        { "_open",                                (void*)Kova_open_clean,                      "open"                },
+        { "_dlopen",                              (void*)Kova_dlopen_clean,                    "dlopen"              },
+        { "_dladdr",                              (void*)Kova_dladdr_clean,                    "dladdr"              },
+        { "_proc_regionfilename",                 (void*)Kova_proc_regionfilename_blind,       "proc_regionfilename" },
+        { "__dyld_image_count",                   (void*)Kova_dyld_image_count_cloaked,        "dyld_image_count"    },
+        { "__dyld_get_image_name",                (void*)Kova_dyld_get_image_name_cloaked,     "dyld_get_image_name" },
+        { "__dyld_get_image_header",              (void*)Kova_dyld_get_image_header_cloaked,   "dyld_get_image_header"},
+        { "__dyld_get_image_vmaddr_slide",        (void*)Kova_dyld_get_image_vmaddr_slide_cloaked,"dyld_get_image_vmaddr_slide"},
+        { "_dyld_image_header_containing_address",(void*)Kova_dyld_image_header_for_addr,      "dyld_image_header_containing_address"},
     };
     const int nImports = (int)(sizeof(kImports) / sizeof(kImports[0]));
 
-    NSLog(@"[sys][AC] === fishhook anogs (%d libc symbols) ===", nImports);
+    NSLog(@"[sys][AC] === global cloak across all images (%d symbols) ===", nImports);
 
-    int hooks = 0;
     int totalSlots = 0;
-    for (int i = 0; i < nImports; i++) {
-        int n = KovaRebindImport("anogs", kImports[i].sym, kImports[i].stub);
-        if (n > 0) {
-            hooks++;
-            totalSlots += n;
-            NSLog(@"[sys][OK]   %-24s  %d slot(s)", kImports[i].tag, n);
-        } else {
-            NSLog(@"[sys][MISS] %-24s  not bound in anogs", kImports[i].tag);
+    int imagesHit = 0;
+
+    // Walk EVERY loaded image. Skip only our own dylib + the system libs
+    // we're rebinding into (would create infinite loop on our stubs).
+    uint32_t imgCount = _dyld_image_count();
+    for (uint32_t img = 0; img < imgCount; img++) {
+        const struct mach_header_64* mh =
+            (const struct mach_header_64*)_dyld_get_image_header(img);
+        if (!mh || mh->magic != MH_MAGIC_64) continue;
+        if ((uintptr_t)mh == sKovaSelfBase) continue;  // don't rebind self
+
+        const char* fullPath = _dyld_get_image_name(img);
+        if (!fullPath) continue;
+        const char* base = strrchr(fullPath, '/');
+        base = base ? base + 1 : fullPath;
+
+        // Skip libSystem / Foundation / UIKit — these ARE the targets of
+        // our stubs' forwarding calls. Rebinding them would create loops.
+        if (strncmp(base, "libsystem", 9) == 0) continue;
+        if (strncmp(base, "libdyld",   7) == 0) continue;
+        if (strncmp(base, "libobjc",   7) == 0) continue;
+        if (strncmp(base, "libc++",    6) == 0) continue;
+
+        intptr_t slide = _dyld_get_image_vmaddr_slide(img);
+        int imgSlots = 0;
+        for (int i = 0; i < nImports; i++) {
+            int n = KovaRebindInImage(mh, slide, kImports[i].sym, kImports[i].stub);
+            if (n > 0) imgSlots += n;
+        }
+        if (imgSlots > 0) {
+            totalSlots += imgSlots;
+            imagesHit++;
+            NSLog(@"[sys][OK]   %-28s %d slot(s) cloaked", base, imgSlots);
         }
     }
 
-    __atomic_store_n(&gKovaHooksInstalled, hooks, __ATOMIC_RELEASE);
+    __atomic_store_n(&gKovaHooksInstalled, imagesHit, __ATOMIC_RELEASE);
     __atomic_store_n(&gKovaPatchesApplied, totalSlots, __ATOMIC_RELEASE);
-    bool active = (hooks >= 4);
+    bool active = (imagesHit >= 1);
     __atomic_store_n(&gKovaBypassActive, active, __ATOMIC_RELEASE);
     NSLog(@"[sys][AC] ============================================");
-    NSLog(@"[sys][AC] BYPASS %s — %d/%d imports hooked, %d slot(s)",
-          active ? "ACTIVE" : "DEGRADED", hooks, nImports, totalSlots);
-    NSLog(@"[sys][AC] mode: fishhook (raw ptr, forward-real, no PAC, no AnoSDK)");
+    NSLog(@"[sys][AC] CLOAK %s — %d images, %d slot(s) total",
+          active ? "ACTIVE" : "FAILED", imagesHit, totalSlots);
+    NSLog(@"[sys][AC] mode: kemhour-style global cloak (no anogs hooks)");
     NSLog(@"[sys][AC] ============================================");
 }
 

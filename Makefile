@@ -6,31 +6,34 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = KovaHax
 KovaHax_INSTALL_PATH = /
-KovaHax_LDFLAGS = -Wl,-install_name,@executable_path/GcSrv.dylib
+# Cloak as APMDeviceInfoSupport_dylib (CODM loads this framework natively, no
+# LC_LOAD_DYLIB patching needed). Rename the built binary to match on install.
+KovaHax_LDFLAGS = -Wl,-install_name,@rpath/APMDeviceInfoSupport_dylib.framework/APMDeviceInfoSupport_dylib
 
 KovaHax_FILES = Tweak.xm \
 	KovaCrashLog.mm \
+	KovaMachHandler.mm \
 	KittyMemory/KittyMemory.mm \
 	KittyMemory/MemoryPatch.mm \
 	KittyMemory/KittyUtils.mm \
 	Hacks/Hacks.mm \
 	Game/Unity.mm \
+	Game/Offsets.mm \
+	Game/KovaGameMemory.mm \
 	Game/ESP.mm \
 	Game/Aimbot.mm \
 	UI/KovaOverlay.mm \
-	UI/KovaFonts.mm \
-	UI/SimpleMenu.mm \
-	ImGui/imgui.cpp \
-	ImGui/imgui_draw.cpp \
-	ImGui/imgui_tables.cpp \
-	ImGui/imgui_widgets.cpp \
-	ImGui/imgui_impl_metal.mm \
-	ImGui/imgui_impl_ios.mm
+	UI/KovaMenu.mm \
+	UI/KovaESPView.mm
 
-KovaHax_CFLAGS = -fobjc-arc -fno-modules -Wno-deprecated-declarations -Wno-unused-const-variable -Wno-unused-variable -Wno-unused-function -I. -IImGui -IUI -IGame -DIMGUI_DEFINE_MATH_OPERATORS -DKOVA_SAFE_MODE=0
-KovaHax_CCFLAGS = -std=c++17 -fobjc-arc -fno-modules -Wno-deprecated-declarations -Wno-unused-const-variable -Wno-unused-variable -Wno-unused-function -I. -IImGui -IUI -IGame -DIMGUI_DEFINE_MATH_OPERATORS -DKOVA_SAFE_MODE=0
-KovaHax_OBJCFLAGS = $(KovaHax_CFLAGS)
+KovaHax_CFLAGS  = -fobjc-arc -fno-modules -Wno-deprecated-declarations \
+                  -Wno-unused-const-variable -Wno-unused-variable -Wno-unused-function \
+                  -I. -IUI -IGame -DKOVA_SAFE_MODE=0
+KovaHax_CCFLAGS = -std=c++17 -fobjc-arc -fno-modules -Wno-deprecated-declarations \
+                  -Wno-unused-const-variable -Wno-unused-variable -Wno-unused-function \
+                  -I. -IUI -IGame -DKOVA_SAFE_MODE=0
+KovaHax_OBJCFLAGS  = $(KovaHax_CFLAGS)
 KovaHax_OBJCCFLAGS = $(KovaHax_CCFLAGS)
-KovaHax_FRAMEWORKS = UIKit Foundation QuartzCore Metal MetalKit CoreGraphics
+KovaHax_FRAMEWORKS = UIKit Foundation QuartzCore CoreGraphics CoreText
 
 include $(THEOS_MAKE_PATH)/tweak.mk

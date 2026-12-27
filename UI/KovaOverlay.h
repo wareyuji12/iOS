@@ -1,13 +1,14 @@
 #pragma once
-// KovaHax floating menu overlay — UIWindow + Metal + ImGui.
-// One shared instance. Lives above the game. Pass-through touches outside menu bounds.
+// KovaHax overlay — a UIWindow that floats above CODM, hosts the ESP view
+// (always visible when ESP is on) and the menu (toggled by the FAB button).
+// Pass-through: touches outside the menu/FAB fall through to the game.
 
 #import <UIKit/UIKit.h>
 
 @interface KovaOverlay : NSObject
 + (instancetype)shared;
-- (void)boot;                                   // retries cleanly until UIWindowScene is available
-- (void)bootAllowingNoScene:(BOOL)allowNoScene; // fallback boot when scene list stays empty
+- (void)boot;                                   // attach to any available scene
+- (void)bootAllowingNoScene:(BOOL)allowNoScene; // legacy signature (ignored param)
 - (void)show;
 - (void)hide;
 - (void)toggle;

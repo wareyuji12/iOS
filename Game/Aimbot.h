@@ -1,12 +1,17 @@
 #pragma once
 // ============================================================================
-// Phase 3 — Aimbot (minimal, single aim-apply path)
-// Called once per rendered frame BEFORE ImGui::Render() (so FOV circle is drawn
-// into the same command buffer).
+// Aimbot — picks a target and (Phase 6) applies aim via Offsets::setAimTarget.
+// Separately, exposes FOV radius so KovaESPView can draw the circle itself.
 // ============================================================================
-struct ImDrawList;
 
 namespace Aimbot {
-    void Tick(ImDrawList* fovDraw, float screenWpx, float screenHpx);
+    // Called each ESP frame. Picks the closest-to-crosshair enemy in FOV.
+    void Tick(float screenWpt, float screenHpt);
+
+    // For the view: current FOV radius in points (0 = don't draw).
+    float FovRadius();
+    // Returns true if aimbot is active and the FOV circle should be visible.
+    bool FovVisible();
+
     const char* LastSkipReason();
 }

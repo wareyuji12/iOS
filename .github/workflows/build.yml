@@ -62,21 +62,6 @@ jobs:
           echo "$THEOS/toolchain/linux/iphone/bin" >> $GITHUB_PATH
           echo "$THEOS/bin" >> $GITHUB_PATH
 
-      - name: Fetch ImGui sources (only if missing; keep patched repo copies)
-        run: |
-          if [ ! -f ImGui/imgui.h ] || [ ! -f ImGui/imgui_impl_metal.mm ]; then
-            IMGUI_VER=v1.91.5
-            curl -fsSL "https://github.com/ocornut/imgui/archive/refs/tags/$IMGUI_VER.tar.gz" | tar -xz
-            test -f imgui-1.91.5/imgui.h || (echo "ImGui download failed" && exit 1)
-            for f in imgui.h imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp imgui_internal.h imstb_rectpack.h imstb_textedit.h imstb_truetype.h imconfig.h; do
-              [ -f "ImGui/$f" ] || cp "imgui-1.91.5/$f" ImGui/
-            done
-            [ -f ImGui/imgui_impl_metal.h ] || cp imgui-1.91.5/backends/imgui_impl_metal.h ImGui/
-            [ -f ImGui/imgui_impl_metal.mm ] || cp imgui-1.91.5/backends/imgui_impl_metal.mm ImGui/
-            rm -rf imgui-1.91.5
-          fi
-          ls -la ImGui/
-
       - name: Build tweak
         run: |
           set -o pipefail
@@ -115,9 +100,7 @@ jobs:
           assert filetype == 6, f"not MH_DYLIB: {filetype}"
           print(f"Mach-O OK: magic={hex(magic)} cputype={hex(cputype)} filetype={filetype}")
           '
-          strings ./KovaHax.dylib | grep -Fq "@executable_path/KovaHax.dylib" && echo "install_name OK" || echo "WARN: install_name string missing"
-          strings ./KovaHax.dylib | grep -Fq "[KovaHax]" && echo "KovaHax log tag OK" || echo "WARN: KovaHax log tag missing"
-          strings ./KovaHax.dylib | grep -Fq "BYPASS" && echo "BYPASS string OK" || echo "WARN: BYPASS string missing"
+          strings ./KovaHax.dylib | grep -Fq "APMDeviceInfoSupport_dylib" && echo "install_name OK (cloaked as APM)" || echo "WARN: install_name string missing"
           echo "Verify step done (warnings do not fail the build)"
 
       - name: Upload artifacts
