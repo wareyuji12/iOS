@@ -472,6 +472,7 @@
     mv.preferredFramesPerSecond = 60;
     mv.enableSetNeedsDisplay = NO;
     mv.paused = YES;
+    mv.hidden = YES;
     mv.delegate = mv;
     mv.ready = NO;
     mv.uiScale = sscale;
@@ -492,6 +493,7 @@
     w.hidden = NO;
     mv.ready = YES;
     mv.paused = YES;        // STAY PAUSED until user taps KOVA (avoid Metal conflict w/ Unity)
+    mv.hidden = YES;
     self.visible = NO;      // menu closed; banner+button still visible
     [self updateToggleButtonAppearance];
     self.appSuspended = ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground);
@@ -553,7 +555,10 @@
     // Prevents our ImGui Metal encoder fighting CODM's Unity Metal encoder at boot or GPU kills in background.
     BOOL inBg = ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground);
     BOOL needMetal = !self.appSuspended && !inBg && (self.visible || Hacks::state.esp || Hacks::state.aimbot);
-    if (self.view) self.view.paused = !needMetal;
+    if (self.view) {
+        self.view.paused = !needMetal;
+        self.view.hidden = !needMetal;
+    }
 }
 
 - (void)toggleMenu {
