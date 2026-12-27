@@ -5,6 +5,7 @@
 #include "../Hacks/Hacks.h"
 #include <cmath>
 #include <limits>
+#include <algorithm>
 
 namespace Aimbot {
 

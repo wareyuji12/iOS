@@ -126,7 +126,7 @@
 @property (nonatomic, strong) KovaWindow *window;
 @property (nonatomic, strong) KovaOverlayViewController *vc;
 @property (nonatomic, strong) KovaMetalView *view;
-@property (nonatomic, strong) UIButton *toggle;
+@property (nonatomic, strong) UIButton *toggleBtn;
 @property (nonatomic, assign) BOOL booted;
 @property (nonatomic, assign) BOOL visible;
 @end
@@ -310,7 +310,7 @@
     // Make it draggable
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
     [tb addGestureRecognizer:pan];
-    self.toggle = tb;
+    self.toggleBtn = tb;
     vc.toggleButton = tb;
     w.toggleButton = tb;
 

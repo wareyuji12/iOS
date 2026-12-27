@@ -1,5 +1,6 @@
 #include "SimpleMenu.h"
 #include "../ImGui/imgui.h"
+#include "../ImGui/imgui_internal.h"
 #include "../Hacks/Hacks.h"
 #include "../Game/Unity.h"
 #include "../Game/Offsets.h"
