@@ -11,6 +11,8 @@
 extern "C" {
     extern bool gKovaAnogsMapped;
     extern int  gKovaPatchesApplied;
+    extern int  gKovaHooksInstalled;
+    extern bool gKovaBypassActive;
 }
 
 namespace SimpleMenu {
@@ -100,9 +102,12 @@ void Draw() {
                     bool mapped = gKovaAnogsMapped;
                     ImGui::TextColored(mapped ? ImVec4(0.2f, 0.9f, 0.3f, 1.f) : ImVec4(0.9f, 0.3f, 0.3f, 1.f),
                                        "anogs mapped : %s", mapped ? "YES" : "NO");
-                    ImGui::Text("patches applied: %d / 765", gKovaPatchesApplied);
+                    ImGui::TextColored(gKovaBypassActive ? ImVec4(0.2f, 0.9f, 0.3f, 1.f) : ImVec4(0.9f, 0.6f, 0.2f, 1.f),
+                                       "bypass       : %s", gKovaBypassActive ? "ACTIVE" : "DEGRADED");
+                    ImGui::Text("hooks        : %d / 13", gKovaHooksInstalled);
+                    ImGui::Text("total patches: %d", gKovaPatchesApplied);
 #ifdef KOVA_SAFE_MODE
-                    ImGui::Text("SAFE_MODE      : %s", (KOVA_SAFE_MODE ? "ON (no writes)" : "OFF (live)"));
+                    ImGui::Text("SAFE_MODE    : %s", (KOVA_SAFE_MODE ? "ON (skipped)" : "OFF (live)"));
 #endif
 
                     ImGui::Spacing();

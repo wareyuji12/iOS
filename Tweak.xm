@@ -22,6 +22,8 @@ static dispatch_once_t sLoadLogOnce;
 extern "C" {
     bool gKovaAnogsMapped = false;
     int  gKovaPatchesApplied = 0;
+    int  gKovaHooksInstalled = 0;
+    bool gKovaBypassActive = false;
 }
 
 // Phase 0.3: Load proof — fires once, as early as possible.
