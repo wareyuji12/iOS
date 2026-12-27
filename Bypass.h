@@ -22,6 +22,41 @@ extern bool gKovaBypassActive;
 }
 #endif
 
+// ============================================================================
+// ANOGS 1.6.59 OFFSETS — extracted from Frameworks/anogs.framework/anogs (arm64)
+// All addresses are relative to anogs __TEXT base (add anogs load slide at runtime)
+// Source: parsed LC_SYMTAB nlist_64 entries + string table analysis
+// ============================================================================
+
+// ---- AnoSDK exports (ban / report / signature path) ----
+#define KOVA_OFF_AnoSDKInit                 0x000F21F8
+#define KOVA_OFF_AnoSDKIoctl                0x000F2394  // main ban-code ioctl
+#define KOVA_OFF_AnoSDKOnRecvData           0x000F233C  // server → client packet
+#define KOVA_OFF_AnoSDKOnRecvSignature      0x000F23B0  // signature check
+#define KOVA_OFF_AnoSDKRegistInfoListener   0x000F23B4  // flag listener
+#define KOVA_OFF_AnoSDKGetReportData        0x000F2304  // auto-ban report
+#define KOVA_OFF_AnoSDKGetReportData2       0x000F239C  // 30-day ban report
+#define KOVA_OFF_AnoSDKGetReportData3       0x000F23A0  // 10-year ban report
+#define KOVA_OFF_AnoSDKGetReportData4       0x000F23A8  // flagged ban report
+#define KOVA_OFF_AnoSDKDelReportData        0x000F2320
+#define KOVA_OFF_AnoSDKDelReportData3       0x000F23A4
+#define KOVA_OFF_AnoSDKDelReportData4       0x000F23AC
+
+// ---- Detection string offsets (in __TEXT, __cstring) ----
+// Used by anti-hook / anti-debug error paths. Finding ADRP+ADD refs to these
+// gives the detection function addresses for future interpose.
+#define KOVA_STR_debugger                   0x00281F05
+#define KOVA_STR_cheat_open_id              0x0027F11D
+#define KOVA_STR_set_inline_hook_error      0x002820E6
+#define KOVA_STR_ms_set_inlie_hook          0x0028210A
+#define KOVA_STR_inline_hook_opcode_dismatch 0x0028211C
+
+// ---- Symbol table (for validation) ----
+#define KOVA_ANOGS_SYMTAB_SYMOFF            0x002B74D8
+#define KOVA_ANOGS_SYMTAB_STROFF            0x002B9770
+#define KOVA_ANOGS_SYMTAB_NSYMS             390
+#define KOVA_ANOGS_SYMTAB_STRSIZE           7280
+
 // ---------------------------------------------------------------------------
 // Replacement stubs — anogs anti-debug / anti-hook / detection paths.
 // Signatures match the libc/Mach originals so calling convention is safe.
