@@ -80,10 +80,10 @@ static void* KovaMach_ServerThread(void* /*arg*/) {
         kr = thread_get_state(thread, ARM_THREAD_STATE64,
                               (thread_state_t)&state, &cnt);
         if (kr == KERN_SUCCESS) {
-            uintptr_t pc = (uintptr_t)__darwin_arm_thread_state64_get_pc(state);
+            // ARCHS = arm64 (not arm64e) — PC is a raw pointer, no PAC.
+            uintptr_t pc = (uintptr_t)state.__pc;
             if (KovaMach_InOurRange(pc)) {
-                // Advance past the faulting instruction (ARM64 = 4 bytes).
-                __darwin_arm_thread_state64_set_pc_fptr(state, (void*)(pc + 4));
+                state.__pc = pc + 4;  // skip the faulting insn (ARM64 = 4 bytes)
                 thread_set_state(thread, ARM_THREAD_STATE64,
                                  (thread_state_t)&state, ARM_THREAD_STATE64_COUNT);
                 retCode = KERN_SUCCESS;

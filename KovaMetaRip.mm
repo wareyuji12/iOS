@@ -14,6 +14,7 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <string.h>
+#include <stdlib.h>
 
 static const uint32_t KOVA_IL2CPP_MAGIC = 0xFAB11BAF;  // AF 1B B1 FA (LE)
 
@@ -158,16 +159,18 @@ extern "C" void KovaMetaRip_Scan(void) {
         return;
     }
 
-    // Copy the blob into a buffer
-    std::unique_ptr<uint8_t[]> buf(new uint8_t[blobLen]);
+    // Copy the blob — malloc so NSData's freeWhenDone can call free() on it.
+    uint8_t *buf = (uint8_t*)malloc(blobLen);
+    if (!buf) { NSLog(@"[sys][META] malloc(%zu) failed", blobLen); return; }
     mach_vm_size_t got = 0;
     kern_return_t kr = mach_vm_read_overwrite(mach_task_self(),
                                                (mach_vm_address_t)foundAt,
                                                blobLen,
-                                               (mach_vm_address_t)buf.get(),
+                                               (mach_vm_address_t)buf,
                                                &got);
     if (kr != KERN_SUCCESS || got != blobLen) {
         NSLog(@"[sys][META] read failed kr=%d got=%llu", kr, got);
+        free(buf);
         return;
     }
 
@@ -176,7 +179,7 @@ extern "C" void KovaMetaRip_Scan(void) {
                                                         NSUserDomainMask,
                                                         YES).firstObject;
     NSString *path = [doc stringByAppendingPathComponent:@"decrypted_metadata.dat"];
-    NSData *data = [NSData dataWithBytesNoCopy:buf.release() length:blobLen
+    NSData *data = [NSData dataWithBytesNoCopy:buf length:blobLen
                                     freeWhenDone:YES];
     NSError *err = nil;
     if (![data writeToFile:path options:NSDataWritingAtomic error:&err]) {
