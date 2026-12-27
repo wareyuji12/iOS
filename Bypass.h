@@ -14,6 +14,30 @@
 #import <mach/mach.h>
 #import <sys/sysctl.h>
 
+// ============================================================================
+// ARM64E PAC helpers — iOS 26 signs function pointers in __got/__la_symbol_ptr.
+// Writing a raw pointer corrupts the slot; the next AUTIA fails and the game
+// jumps to a nonsense address like 0x8000800080008 (CODESIGNING kill).
+// Fishhook on arm64e must sign the replacement for the slot's own context.
+// ============================================================================
+#if __has_feature(ptrauth_calls)
+  #import <ptrauth.h>
+  #define KOVA_HAS_PAC 1
+  // Sign `p` as an instruction pointer bound to the destination slot.
+  // Discriminator 0 matches how dyld signs non-lazy GOT entries by default.
+  static inline void* KovaSignForSlot(void* p, void** slot) {
+      (void)slot;
+      return ptrauth_sign_unauthenticated(p, ptrauth_key_asia, 0);
+  }
+  static inline void* KovaStripPAC(void* p) {
+      return ptrauth_strip(p, ptrauth_key_asia);
+  }
+#else
+  #define KOVA_HAS_PAC 0
+  static inline void* KovaSignForSlot(void* p, void** slot) { (void)slot; return p; }
+  static inline void* KovaStripPAC(void* p) { return p; }
+#endif
+
 #ifndef INDIRECT_SYMBOL_LOCAL
 #define INDIRECT_SYMBOL_LOCAL 0x80000000u
 #endif
@@ -40,19 +64,11 @@ extern bool gKovaBypassActive;
 // Source: parsed LC_SYMTAB nlist_64 entries + string table analysis
 // ============================================================================
 
-// ---- AnoSDK exports (ban / report / signature path) ----
-#define KOVA_OFF_AnoSDKInit                 0x000F21F8
-#define KOVA_OFF_AnoSDKIoctl                0x000F2394  // main ban-code ioctl
-#define KOVA_OFF_AnoSDKOnRecvData           0x000F233C  // server → client packet
-#define KOVA_OFF_AnoSDKOnRecvSignature      0x000F23B0  // signature check
-#define KOVA_OFF_AnoSDKRegistInfoListener   0x000F23B4  // flag listener
-#define KOVA_OFF_AnoSDKGetReportData        0x000F2304  // auto-ban report
-#define KOVA_OFF_AnoSDKGetReportData2       0x000F239C  // 30-day ban report
-#define KOVA_OFF_AnoSDKGetReportData3       0x000F23A0  // 10-year ban report
-#define KOVA_OFF_AnoSDKGetReportData4       0x000F23A8  // flagged ban report
-#define KOVA_OFF_AnoSDKDelReportData        0x000F2320
-#define KOVA_OFF_AnoSDKDelReportData3       0x000F23A4
-#define KOVA_OFF_AnoSDKDelReportData4       0x000F23AC
+// ---- AnoSDK export offsets REMOVED ----
+// Do NOT patch AnoSDKIoctl by offset: it handles the handshake and hooking
+// its code path breaks the connection. AnoSDK exports are reached via the
+// dlsym hook in Stage 2 on a whitelist (GetReportData / DelReportData only).
+// AnoSDKIoctl, AnoSDKInit, AnoSDKOnRecvData are left untouched.
 
 // ---- Detection string offsets (in __TEXT, __cstring) ----
 // Used by anti-hook / anti-debug error paths. Finding ADRP+ADD refs to these
@@ -244,10 +260,18 @@ static bool KovaWriteSlot(void** slot, void* val, int* outSkippedReadOnly) {
         return false;
     }
 
-    if (__atomic_load_n(slot, __ATOMIC_RELAXED) == val) {
+    // ARM64E: slots in __got / __la_symbol_ptr hold PAC-signed pointers.
+    // Writing a raw value destroys the signature and the next AUTIA at the
+    // call site crashes on a nonsense address (CODESIGNING kill).
+    // Sign `val` for this slot before storing. On non-arm64e this is a no-op.
+    void* signedVal = KovaSignForSlot(val, slot);
+
+    // Compare PAC-stripped value to detect already-written identity.
+    void* cur = __atomic_load_n(slot, __ATOMIC_RELAXED);
+    if (KovaStripPAC(cur) == KovaStripPAC(signedVal)) {
         return true;
     }
-    __atomic_store_n(slot, val, __ATOMIC_RELEASE);
+    __atomic_store_n(slot, signedVal, __ATOMIC_RELEASE);
     return true;
 }
 
@@ -505,7 +529,8 @@ static const struct {
     const char* name;
     void*       stub;
 } kNeuteredExports[] = {
-    { "AnoSDKOnRecvSignature",   (void*)Kova_AnoSDK_Recv_Noop   },
+    // Only ban-report retrieval. NEVER hook AnoSDKIoctl / Init / OnRecvData
+    // or OnRecvSignature — those are part of the handshake.
     { "AnoSDKGetReportData",     (void*)Kova_AnoSDK_ReturnZero  },
     { "AnoSDKGetReportData2",    (void*)Kova_AnoSDK_ReturnZero  },
     { "AnoSDKGetReportData3",    (void*)Kova_AnoSDK_ReturnZero  },
@@ -513,7 +538,6 @@ static const struct {
     { "AnoSDKDelReportData",     (void*)Kova_AnoSDK_ReturnZero  },
     { "AnoSDKDelReportData3",    (void*)Kova_AnoSDK_ReturnZero  },
     { "AnoSDKDelReportData4",    (void*)Kova_AnoSDK_ReturnZero  },
-    { "AnoSDKRegistInfoListener",(void*)Kova_AnoSDK_ReturnZero  },
 };
 static const int kNeuteredCount = sizeof(kNeuteredExports) / sizeof(kNeuteredExports[0]);
 
