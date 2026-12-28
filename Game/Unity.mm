@@ -10,18 +10,6 @@
 
 namespace Unity {
 
-// ============================================================================
-// CODM IL2CPP arm64 calling convention:
-//   - Every IL2CPP-generated C function takes a hidden Il2CppMethodInfo*
-//     as its LAST argument. Passing nullptr works for non-generic, non-
-//     reflective methods (which is all we touch here).
-//   - Instance methods: `this` in x0, rest after, methodInfo last.
-//   - Static methods: args start in x0, methodInfo last.
-//   - Vector3 (12 bytes, POD) is passed/returned by value via GPR pair
-//     per AAPCS. For WorldToScreenPoint, the INTERNAL_CALL variant with
-//     ref/out params is used as a safety fallback.
-// ============================================================================
-
 typedef void* Il2CppMethodInfo;
 
 typedef void*    (*StaticGetObj_t)(Il2CppMethodInfo*);
@@ -32,7 +20,6 @@ typedef Vector3  (*InstGetVec3_t)(void*, Il2CppMethodInfo*);
 typedef Vector3  (*W2S_direct_t)(void*, Vector3, Il2CppMethodInfo*);
 typedef void     (*W2S_internal_t)(void*, Vector3*, bool, Vector3*, Il2CppMethodInfo*);
 
-// --- debug state ---
 static std::atomic<bool> s_initCalled{false};
 static std::atomic<bool> s_ready{false};
 static uint64_t s_startTime = 0;
@@ -46,7 +33,6 @@ static uint64_t NowMs() {
     return (mach_absolute_time() * tb.numer / tb.denom) / 1000000ull;
 }
 
-// Throttled logger — logs at most every 5 seconds per tag
 static void ThrottleLog(const char* tag, NSString *msg) {
     static NSMutableDictionary *lastLog = nil;
     static dispatch_once_t once;
@@ -61,9 +47,6 @@ static void ThrottleLog(const char* tag, NSString *msg) {
     NSLog(@"[sys][Unity][%s] %@", tag, msg);
 }
 
-// IL2CPP thread attach — kemhour confirmed required. Resolve via dlsym at
-// runtime; CODM may or may not export these but Unity native-plugin surface
-// usually keeps them visible.
 typedef void* (*il2cpp_domain_get_t)();
 typedef void* (*il2cpp_thread_attach_t)(void*);
 static il2cpp_domain_get_t    s_domain_get = nullptr;
@@ -78,8 +61,6 @@ static void TryResolveIl2CppAttach() {
           s_domain_get, s_thread_attach);
 }
 
-// Public: call before any IL2CPP method invoke on the current thread.
-// Idempotent (TLS flag) so it only pays dlsym + attach once per thread.
 void ThreadAttach() {
     if (s_tlsAttached) return;
     TryResolveIl2CppAttach();
@@ -107,16 +88,13 @@ bool Init() {
 
 bool Ready() {
     if (!s_ready.load() || KovaGM::CodmBase() == 0) return false;
-    // 15s grace period lets anogs finish init before we touch IL2CPP
     if (NowMs() - s_startTime < 15000ull) return false;
     if (NowMs() < s_backoffUntil.load()) return false;
     return true;
 }
 
-// Cached MatchGame — refreshed each InMatch() call. Null = not in a match.
 static void* s_lastMatchGame = nullptr;
 void* MatchGamePtr() { return s_lastMatchGame; }
-// InMatch() is defined BELOW Fn/SanePointer (after SafeRead helpers).
 
 void* FindClass(const char*, const char*, const char*) { return nullptr; }
 int32_t FieldOffset(void*, const char*) { return -1; }
@@ -126,8 +104,6 @@ static inline void* Fn(uintptr_t rva) {
     return (b && rva) ? (void*)(b + rva) : nullptr;
 }
 
-// Userland heap pointers on iOS arm64 land in 0x100000000..0x800000000000.
-// Anything outside that is almost certainly garbage/tagged/stale.
 static inline bool SanePointer(void* p) {
     uintptr_t v = (uintptr_t)p;
     return v >= 0x100000000ull && v < 0x800000000000ull;
@@ -141,7 +117,6 @@ static inline T SafeRead(void* obj, uintptr_t off, T fallback = T{}) {
     return out;
 }
 
-// InMatch — refresh MatchGame cache (defined here where Fn+SanePointer exist)
 bool InMatch() {
     if (!Ready()) { s_lastMatchGame = nullptr; return false; }
     void* fn = Fn(Offsets::table.GamePlay_get_MatchGame);
@@ -161,7 +136,6 @@ static inline void NoteFailure() {
     }
 }
 
-// -------- Camera / WorldToScreen --------
 Vector3 WorldToScreen(Vector3 world) {
     Vector3 sentinel{0, 0, -1};
     if (!Ready()) return sentinel;
@@ -173,7 +147,6 @@ Vector3 WorldToScreen(Vector3 world) {
 
     Vector3 out{};
     if (s_preferInternalW2S.load() && Offsets::table.Camera_INTERNAL_W2S) {
-        // INTERNAL_CALL out-param form (safer ABI)
         void* pI = Fn(Offsets::table.Camera_INTERNAL_W2S);
         ((W2S_internal_t)pI)(cam, &world, false, &out, nullptr);
     } else {
@@ -184,7 +157,6 @@ Vector3 WorldToScreen(Vector3 world) {
 
     if (!std::isfinite(out.x) || !std::isfinite(out.y) || !std::isfinite(out.z)) {
         NoteFailure();
-        // Try the OTHER variant next tick
         if (!s_preferInternalW2S.load() && Offsets::table.Camera_INTERNAL_W2S) {
             s_preferInternalW2S.store(true);
             ThrottleLog("W2S", @"direct returned NaN — switching to INTERNAL_CALL");
@@ -195,7 +167,6 @@ Vector3 WorldToScreen(Vector3 world) {
     return out;
 }
 
-// -------- Local pawn --------
 void* LocalPlayer() {
     if (!Ready()) return nullptr;
     void* fn = Fn(Offsets::table.GamePlay_get_LocalPawn);
@@ -206,10 +177,8 @@ void* LocalPlayer() {
 
 int32_t LocalTeam() { return PlayerTeam(LocalPlayer()); }
 
-// -------- Pawn accessors --------
 Vector3 PlayerPosition(void* player) {
     if (!Ready() || !SanePointer(player)) return {0, 0, 0};
-    // Pawn → Component.get_transform → Transform.get_position
     void* pGetT = Fn(Offsets::table.Component_get_transform);
     void* pGetP = Fn(Offsets::table.Transform_get_position);
     if (!pGetT || !pGetP) return {0, 0, 0};
@@ -227,7 +196,6 @@ Vector3 PlayerHeadPosition(void* player) {
 
 float PlayerHealth(void* player) {
     if (!SanePointer(player)) return 0.f;
-    // Field chain: Pawn → AttackableInfo (@+0x18) → m_Health (@+0x34)
     void* info = SafeRead<void*>(player, Offsets::table.AT_m_AttackableInfo);
     return SafeRead<float>(info, Offsets::table.ATI_m_Health);
 }
@@ -241,7 +209,6 @@ int32_t PlayerTeam(void* player) {
 
 bool PlayerIsDead(void* player) {
     if (!SanePointer(player)) return true;
-    // Field read via mach_vm — never crashes
     return !SafeRead<bool>(player, Offsets::table.Pawn_m_IsAlive);
 }
 
@@ -255,19 +222,16 @@ bool PlayerIsLocal(void* player) {
     return lp && lp == player;
 }
 
-NSString* PlayerName(void* /*player*/) { return @"?"; }
+NSString* PlayerName(void* ) { return @"?"; }
 
-// -------- Enumerate --------
 int EnumerateOtherPlayers(void** outPlayers, int capacity) {
     if (!outPlayers || capacity <= 0 || !Ready()) return 0;
 
     void* game = s_lastMatchGame;
     if (!SanePointer(game)) {
-        // Lobby / menu — no match live. Silent return, no backoff, no log spam.
         return 0;
     }
 
-    // Try EnemyPawns first, then AllPawns if empty (debug fallback per user spec)
     for (int attempt = 0; attempt < 2; attempt++) {
         uintptr_t listOff = attempt == 0 ? Offsets::table.BaseGame_EnemyPawns
                                           : Offsets::table.BaseGame_AllPawns;
@@ -297,4 +261,4 @@ int EnumerateOtherPlayers(void** outPlayers, int capacity) {
     return 0;
 }
 
-} // namespace Unity
+}

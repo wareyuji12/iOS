@@ -1,24 +1,4 @@
 #pragma once
-// ============================================================================
-// KovaHax anogs bypass — minimal safe fishhook for arm64 anogs on iOS 26
-//
-// Key facts learned the hard way:
-//   * anogs 1.6.59 is an arm64 slice (NOT arm64e). Its __got slots are
-//     RAW function pointers. dyld fills them via classic bind opcodes
-//     (LC_DYLD_INFO_ONLY), no PAC. Signing them with ptrauth corrupts.
-//   * iOS 26 forbids __TEXT writes. AMFI SIGKILL.
-//   * __got lives in __DATA_CONST (ro after load). mprotect(rw) is OK on
-//     __DATA_CONST; iOS does not kill for that — only for __TEXT.
-//   * Hooking AnoSDK exports causes server-side auto-ban. Never touch them.
-//   * Overly aggressive stubs (mprotect==success w/o doing it, syscall==0,
-//     vm_region==INVALID) break anogs' own init path and crash later.
-//     Stubs must either forward or do a narrow, targeted neuter.
-//
-// Scope:
-//   Only hook a short list of symbols that participate in anti-debug /
-//   jailbreak-detect paths. Stubs forward the real call where possible
-//   and only alter the result for the specific detection pattern.
-// ============================================================================
 #import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
 #import <mach-o/loader.h>
@@ -54,30 +34,11 @@ extern int  gKovaPatchesApplied;
 extern int  gKovaHooksInstalled;
 extern bool gKovaBypassActive;
 
-// forward decl so our stubs can call the real libc without going through
-// anogs' __got (which we may have hooked).
 extern int proc_regionfilename(int, uint64_t, void*, uint32_t);
 #ifdef __cplusplus
 }
 #endif
 
-// ============================================================================
-// ANOGS 1.6.59 REFERENCE OFFSETS — not used for patching (iOS forbids
-// __TEXT writes). Documented so you know what's reachable via libc hooks.
-//
-//   sub_1850DC @ 0x1850DC   ban flag check (on fail → sub_129AB8, AnoSDKIoctl)
-//   0x184DCC                branch inside sub_1850DC
-//   sub_129AB8 @ 0x129AB8   ban reporter
-//   sub_11D804 @ 0x11D804   CRC walker
-//   sub_18DE60 @ 0x18DE60   10y / auto-ban fix point
-//
-// Their calls into libc land in anogs' __got, which this file rebinds.
-// ============================================================================
-
-// ============================================================================
-// FORWARD HELPERS — call the REAL libc, bypassing anogs' __got rebinds.
-// These resolve once via dlsym(RTLD_DEFAULT, ...) and cache the pointer.
-// ============================================================================
 #define KOVA_FWD(name, rettype, ...)                                     \
     typedef rettype (*name##_t)(__VA_ARGS__);                            \
     static name##_t KovaReal_##name = NULL;                              \
@@ -103,9 +64,6 @@ KOVA_FWD(mach_vm_region_recurse, kern_return_t,
          natural_t*, vm_region_recurse_info_t, mach_msg_type_number_t*)
 KOVA_FWD(gettimeofday, int, struct timeval*, void*)
 
-// ---------------------------------------------------------------------------
-// Our own dylib's load range — so we can tell when anogs is scanning us.
-// ---------------------------------------------------------------------------
 static uintptr_t sKovaSelfBase = 0;
 static size_t    sKovaSelfSize = 0;
 
@@ -114,7 +72,6 @@ static void KovaComputeSelfRange(void) {
     Dl_info info;
     if (dladdr((void*)&KovaComputeSelfRange, &info) && info.dli_fbase) {
         sKovaSelfBase = (uintptr_t)info.dli_fbase;
-        // walk mach-o segments to sum __TEXT + __DATA + __DATA_CONST + __LINKEDIT
         const struct mach_header_64* mh = (const struct mach_header_64*)info.dli_fbase;
         if (mh->magic == MH_MAGIC_64) {
             const uint8_t* p = (const uint8_t*)mh + sizeof(*mh);
@@ -145,10 +102,6 @@ static inline bool KovaAddrInSelf(uintptr_t a) {
     return a >= sKovaSelfBase && a < sKovaSelfBase + sKovaSelfSize;
 }
 
-// ============================================================================
-// CLOAK TOKENS — any path / symbol / dylib name containing these is hidden.
-// Cover the install_name, the dylib file, the overlay bundle, old names, etc.
-// ============================================================================
 static inline bool KovaIsCloakedPath(const char* s) {
     if (!s) return false;
     if (strstr(s, "KovaHax"))    return true;
@@ -160,9 +113,6 @@ static inline bool KovaIsCloakedPath(const char* s) {
     return false;
 }
 
-// Map (image_count) → (cloaked_count) and (visible_index) → (real_index).
-// We compute these lazily per call because the loaded set can change (lazy
-// dlopens from the game). Writing to a cache would be race-prone.
 static uint32_t KovaCloakRealIndexForVisible(uint32_t visible) {
     uint32_t total = _dyld_image_count();
     uint32_t v = 0;
@@ -172,12 +122,8 @@ static uint32_t KovaCloakRealIndexForVisible(uint32_t visible) {
         if (v == visible) return i;
         v++;
     }
-    return total;  // out of range
+    return total;
 }
-
-// ============================================================================
-// STUBS — forward real call, scrub ONLY the detection signal.
-// ============================================================================
 
 static int Kova_sysctl_noop(int* name, u_int namelen, void* oldp,
                             size_t* oldlenp, void* newp, size_t newlen) {
@@ -199,8 +145,6 @@ static int Kova_sysctlbyname_noop(const char* n, void* oldp, size_t* oldlenp,
                 : sysctlbyname(n, oldp, oldlenp, newp, newlen);
 }
 
-// task_get_special_port: refuse to hand over debug port. Safe because
-// games never legitimately call this for themselves.
 static kern_return_t Kova_task_get_special_port_noop(mach_port_t task,
                                                      int which,
                                                      mach_port_t* port) {
@@ -209,7 +153,6 @@ static kern_return_t Kova_task_get_special_port_noop(mach_port_t task,
     return KERN_SUCCESS;
 }
 
-// readlink: forward normally, but return "" for well-known hook paths.
 static ssize_t Kova_readlink_blind(const char* path, char* buf, size_t sz) {
     if (path && buf && sz > 0 &&
         (strstr(path, "/proc/") || strstr(path, "Substrate") ||
@@ -221,7 +164,6 @@ static ssize_t Kova_readlink_blind(const char* path, char* buf, size_t sz) {
     return real ? real(path, buf, sz) : readlink(path, buf, sz);
 }
 
-// access: hide classic JB files from existence checks.
 static int Kova_access_blind(const char* path, int mode) {
     if (path && (strstr(path, "Substrate") || strstr(path, "Cycript") ||
                  strstr(path, "MobileSubstrate") || strstr(path, "/Applications/Cydia") ||
@@ -234,7 +176,6 @@ static int Kova_access_blind(const char* path, int mode) {
     return real ? real(path, mode) : access(path, mode);
 }
 
-// stat: same filter, forward real stat for everything else.
 static int Kova_stat_blind(const char* path, struct stat* buf) {
     if (path && (strstr(path, "Substrate") || strstr(path, "Cycript") ||
                  strstr(path, "MobileSubstrate") || strstr(path, "/Applications/Cydia") ||
@@ -246,7 +187,6 @@ static int Kova_stat_blind(const char* path, struct stat* buf) {
     return real ? real(path, buf) : stat(path, buf);
 }
 
-// dlopen: refuse to open our own dylib / Substrate.
 static void* Kova_dlopen_clean(const char* path, int mode) {
     if (path && (strstr(path, "KovaHax") || strstr(path, "Substrate"))) {
         return NULL;
@@ -255,7 +195,6 @@ static void* Kova_dlopen_clean(const char* path, int mode) {
     return real ? real(path, mode) : dlopen(path, mode);
 }
 
-// dladdr: hide KovaHax/Substrate dylibs from pointer-to-module lookups.
 static int Kova_dladdr_clean(const void* addr, Dl_info* info) {
     dladdr_t real = KovaResolve_dladdr();
     int r = real ? real(addr, info) : dladdr(addr, info);
@@ -267,7 +206,6 @@ static int Kova_dladdr_clean(const void* addr, Dl_info* info) {
     return r;
 }
 
-// proc_regionfilename: hide our dylib path from region walks.
 static int Kova_proc_regionfilename_blind(int pid, uint64_t address,
                                           void* buffer, uint32_t buffersize) {
     proc_regionfilename_t real = KovaResolve_proc_regionfilename();
@@ -280,14 +218,12 @@ static int Kova_proc_regionfilename_blind(int pid, uint64_t address,
     return r;
 }
 
-// fopen: refuse to open our dylib / Substrate files.
 static FILE* Kova_fopen_clean(const char* path, const char* mode) {
     if (KovaIsCloakedPath(path)) { errno = ENOENT; return NULL; }
     fopen_t real = KovaResolve_fopen();
     return real ? real(path, mode) : fopen(path, mode);
 }
 
-// open: same.
 static int Kova_open_clean(const char* path, int flags, ...) {
     if (KovaIsCloakedPath(path)) { errno = ENOENT; return -1; }
     mode_t m = 0;
@@ -296,14 +232,10 @@ static int Kova_open_clean(const char* path, int flags, ...) {
         m = (mode_t)va_arg(ap, int);
         va_end(ap);
     }
-    // open is variadic — use the resolved real pointer which handles this.
     open_t real = KovaResolve_open();
     return real ? real(path, flags, m) : open(path, flags, m);
 }
 
-// ============================================================================
-// DYLD CLOAK — hide our image from image enumeration.
-// ============================================================================
 static uint32_t Kova_dyld_image_count_cloaked(void) {
     uint32_t total = _dyld_image_count();
     uint32_t hidden = 0;
@@ -332,7 +264,6 @@ static intptr_t Kova_dyld_get_image_vmaddr_slide_cloaked(uint32_t idx) {
     return _dyld_get_image_vmaddr_slide(real);
 }
 
-// Address → image lookup. Hide if address is in our dylib.
 typedef const struct mach_header* (*dyld_hdr_contain_addr_t)(const void*);
 static dyld_hdr_contain_addr_t KovaReal_dyld_hdr_contain_addr = NULL;
 static const struct mach_header* Kova_dyld_image_header_for_addr(const void* addr) {
@@ -347,8 +278,6 @@ static const struct mach_header* Kova_dyld_image_header_for_addr(const void* add
         : NULL;
 }
 
-// Smart vm_region_recurse: forward real call, but if the returned region
-// overlaps OUR dylib, skip it so the walker thinks we're not there.
 static kern_return_t Kova_mach_vm_region_recurse_smart(
     vm_map_t task, vm_address_t* addr, vm_size_t* sz,
     natural_t* depth, vm_region_recurse_info_t info,
@@ -369,11 +298,6 @@ static kern_return_t Kova_mach_vm_region_recurse_smart(
     return kr;
 }
 
-// ============================================================================
-// Core: write one __got / __la_symbol_ptr slot. anogs is arm64 (no PAC),
-// so we write the RAW pointer. We only unlock __DATA_CONST pages; __TEXT
-// and read-only-no-write-ever regions are skipped.
-// ============================================================================
 static bool KovaWriteSlot(void** slot, void* val) {
     if (!slot) return false;
 
@@ -387,7 +311,7 @@ static bool KovaWriteSlot(void** slot, void* val) {
                                     (vm_region_info_t)&info, &count, &objName);
     if (objName != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), objName);
     if (kr != KERN_SUCCESS) return false;
-    if (info.protection & VM_PROT_EXECUTE) return false;   // never touch __TEXT
+    if (info.protection & VM_PROT_EXECUTE) return false;
     if (regionSize < sizeof(void*)) return false;
 
     bool wasReadOnly = !(info.protection & VM_PROT_WRITE);
@@ -405,9 +329,6 @@ static bool KovaWriteSlot(void** slot, void* val) {
     return true;
 }
 
-// ============================================================================
-// Walk __la_symbol_ptr + __got in one image and rebind a symbol by name.
-// ============================================================================
 static int KovaRebindInImage(const struct mach_header_64* hdr, intptr_t slide,
                               const char* symName, void* replacement) {
     int count = 0;
@@ -487,28 +408,13 @@ static int KovaRebindImport(const char* imageName, const char* symName,
     return 0;
 }
 
-// ============================================================================
-// ANTI-CRASH — anort gettimeofday hook (kemhour's trick)
-//
-// anort has an internal integrity thread that calls gettimeofday to measure
-// how long a specific check takes. If the elapsed delta exceeds a threshold
-// (e.g., because a cheat paused the process, caught a signal, or any of
-// anort's instrumented funcs ran slow) anort calls abort() → CODM dies.
-//
-// Our stub forwards the real time but CLAMPS any large deltas, keeping
-// anort's "max elapsed" counter under its abort threshold.
-// ============================================================================
 static uint64_t sKovaLastTvMs = 0;
 
-// Per kemhour: just return failure (-1). anort's crash-check code hits its
-// error path and skips the abort logic entirely — the game thinks "couldn't
-// read time, can't verify tamper, skip this round" instead of aborting.
-static int Kova_gettimeofday_antiabort(struct timeval* /*tv*/, void* /*tz*/) {
+static int Kova_gettimeofday_antiabort(struct timeval* , void* ) {
     (void)sKovaLastTvMs;
     return -1;
 }
 
-// Convenience: test if an image name is mapped.
 static bool KovaIsImageMappedByName(const char* imageName) {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const char* n = _dyld_get_image_name(i);
@@ -520,17 +426,6 @@ static bool KovaIsImageMappedByName(const char* imageName) {
     return false;
 }
 
-// ============================================================================
-// Entry: InitializeProtection — NO-OP until anti-crash design is proven.
-//
-// Previous attempt (anort gettimeofday clamp @ +50ms/call) caused CODM to
-// freeze — anort has internal wait loops based on gettimeofday elapsed.
-// Clamping deltas made anort's loops never complete.
-//
-// Reverting to no-op. All hook logic preserved below but gated behind
-// return. We re-enable targeted hooks only after we understand WHICH call
-// in anort is the one kemhour's anti-crash is protecting.
-// ============================================================================
 inline void InitializeProtection() {
     __atomic_store_n(&gKovaBypassActive, false, __ATOMIC_RELEASE);
     (void)KovaResolve_gettimeofday();
@@ -566,7 +461,6 @@ inline void InitializeProtection() {
     NSLog(@"[sys][AC] ============================================");
 }
 
-// Tweak.xm uses this.
 inline bool KovaIsImageMapped(const char* name) {
     return KovaIsImageMappedByName(name);
 }

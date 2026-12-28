@@ -43,8 +43,6 @@ static inline Prim MakeText(float x, float y, const char* t, uint32_t rgba) {
     return p;
 }
 
-// Unity screen space is (0,0) bottom-left with y up. UIKit / KovaESPView is
-// (0,0) top-left with y down. Flip y against the view's height.
 static inline Unity::Vector3 UnityToUIKit(Unity::Vector3 v, float screenHpt) {
     return { v.x, screenHpt - v.y, v.z };
 }
@@ -61,8 +59,6 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
     if (!Hacks::state.esp) { s_skipReason = "master off"; return; }
     if (!Offsets::EspReady()) { s_skipReason = "offsets unresolved"; return; }
 
-    // Match-active gate — refreshes the cached MatchGame* every tick.
-    // Silent when in lobby (no log spam, no IL2CPP calls).
     if (!Unity::InMatch()) { s_skipReason = "not in match"; return; }
 
     void* local = Unity::LocalPlayer();
@@ -84,9 +80,6 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
     int drawn = 0;
     float sampleX = 0, sampleY = 0;
 
-    // Two-pass: first pass with filters; if filtered to zero but we had raw
-    // pawns, fall back to unfiltered debug draw so SOMETHING shows (spec: auto
-    // fallback).
     for (int pass = 0; pass < 2; pass++) {
         const bool debugPass = userDebug || (pass == 1);
 
@@ -105,10 +98,9 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
             float d2 = Dist2(localPos.x, localPos.y, localPos.z, feetW.x, feetW.y, feetW.z);
             if (!debugPass && d2 > maxDist2) continue;
 
-            // Unity screen → UIKit screen (flip Y)
             Unity::Vector3 sFeet = UnityToUIKit(Unity::WorldToScreen(feetW), screenHpt);
             Unity::Vector3 sHead = UnityToUIKit(Unity::WorldToScreen(headW), screenHpt);
-            if (sFeet.z <= 0 || sHead.z <= 0) continue;  // behind camera
+            if (sFeet.z <= 0 || sHead.z <= 0) continue;
             if (!std::isfinite(sFeet.x) || !std::isfinite(sHead.x)) continue;
             if (sFeet.x < 0 || sFeet.x > screenWpt) continue;
             if (sHead.y > screenHpt || sFeet.y < 0) continue;
@@ -150,12 +142,9 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
             drawn++;
         }
 
-        // Only run the second (debug fallback) pass if the first produced
-        // nothing AND we had raw pawns AND user hasn't already forced debug.
         if (drawn > 0 || userDebug) break;
     }
 
-    // 1/sec throttled status log — matches spec format
     static uint64_t lastLogMs = 0;
     uint64_t now = NowMs();
     if (now - lastLogMs > 1000ull) {
@@ -171,4 +160,4 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
 
 const char* LastSkipReason() { return s_skipReason; }
 
-} // namespace ESP
+}

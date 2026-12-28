@@ -1,13 +1,3 @@
-// ============================================================================
-// KovaHax entry — loaded by CODM as a renamed framework (APMDeviceInfoSupport
-// _dylib). Boot order:
-//   1. Mach exception handler  (eats our own faults silently)
-//   2. Crash log               (writes any SIGxxx to Documents)
-//   3. Load proof              (logs identity)
-//   4. anogs __DATA bypass     (fishhook cloak in Bypass.h)
-//   5. UIKit overlay           (KovaOverlay / KovaESPView / KovaMenu)
-// Everything after step 1 runs *inside* the mach safety net.
-// ============================================================================
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
@@ -37,7 +27,6 @@ extern "C" {
     bool gKovaBypassActive   = false;
 }
 
-// Find our own dylib's base + size in memory, for the Mach handler range check.
 static void KovaLearnSelfRange(void) {
     Dl_info info;
     if (dladdr((const void*)&KovaLearnSelfRange, &info) == 0 || !info.dli_fbase) return;
@@ -53,9 +42,8 @@ static void KovaLearnSelfRange(void) {
         }
         lc = (const struct load_command*)((const uint8_t*)lc + lc->cmdsize);
     }
-    // vmaddr is file-relative; add dli_fbase to get runtime base.
     unsigned long baseVM = (unsigned long)((const uint8_t*)info.dli_fbase);
-    unsigned long size = totalVM;  // totalVM already covers from 0
+    unsigned long size = totalVM;
     KovaMach_SetSelfRange((const void*)baseVM, size);
 }
 
@@ -115,19 +103,19 @@ static void KovaBringUpUI(const char* src) {
 static void KovaTick(const char* src) {
     NSLog(@"[sys][tick] %s", src);
     KovaApplyPatches();
-    KovaGM::Init();          // learn codm base (cheap/idempotent)
-    Offsets::Resolve();      // hardcoded/scan/remote stages (idempotent)
+    KovaGM::Init();
+    Offsets::Resolve();
     KovaBringUpUI(src);
 }
 
 __attribute__((constructor))
 static void KovaInit(void) {
     @autoreleasepool {
-        KovaMach_Install();        // 1 — crash safety net first
-        KovaLearnSelfRange();      // 2 — so handler only swallows our faults
-        KovaCrashLog_Install();    // 3 — still log what we can't swallow
-        KovaLoadProof();           // 4
-        KovaApplyPatches();        // 5 — try early (anogs probably not up yet)
+        KovaMach_Install();
+        KovaLearnSelfRange();
+        KovaCrashLog_Install();
+        KovaLoadProof();
+        KovaApplyPatches();
 
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ KovaTick("t+0.5s"); });

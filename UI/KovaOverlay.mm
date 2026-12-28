@@ -1,19 +1,9 @@
-// ============================================================================
-// KovaOverlay — UIWindow at UIWindowLevelAlert + 1, hosts:
-//    - KovaESPView (always visible when ESP is on)
-//    - KovaMenu    (toggleable panel)
-//    - FAB         (floating toggle button, bottom-left)
-// Touches pass through to the game except for the FAB and (when open) the
-// menu panel bounds.
-// ============================================================================
 #import "KovaOverlay.h"
 #import "KovaESPView.h"
 #import "KovaMenu.h"
 #import "KovaSecureContainer.h"
 #import <QuartzCore/QuartzCore.h>
 
-// K_547924 port — edge-swipe gesture that opens the menu by dragging
-// in from the left or right screen edge.
 @interface KovaEdgeSwipeGR : UIPanGestureRecognizer
 @property (nonatomic, assign) BOOL fromLeftEdge;
 @end
@@ -49,7 +39,7 @@
             if (v) return v;
         }
     }
-    return nil;  // pass through to game
+    return nil;
 }
 @end
 
@@ -97,9 +87,6 @@
                 break;
             }
         }
-        // On iOS 13+ a UIWindow without a scene is invisible — don't attach yet.
-        // Retry later; our Tweak.xm wires up SceneDidActivate + ticks that keep
-        // calling boot until a scene is foreground-active.
         if (!scene) {
             NSLog(@"[sys][UI] no foreground-active scene yet — defer");
             return;
@@ -117,16 +104,11 @@
     _window.backgroundColor = UIColor.clearColor;
     _window.userInteractionEnabled = YES;
 
-    // IMPORTANT: rootViewController MUST be set BEFORE hidden=NO on iOS 13+,
-    // otherwise the window doesn't commit to the display tree.
     KovaOverlayVC *vc = [KovaOverlayVC new];
     vc.view.backgroundColor = UIColor.clearColor;
     _window.rootViewController = vc;
     _window.hidden = NO;
 
-    // Secure container (K_566703 port) wraps our overlay so iOS screen
-    // recording doesn't capture it — captureProtected=NO by default; user
-    // can flip via menu later.
     KovaSecureContainer *secure = [[KovaSecureContainer alloc] initWithFrame:vc.view.bounds];
     secure.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [vc.view addSubview:secure];
@@ -141,7 +123,6 @@
     [secure.contentView addSubview:menu];
     _window.menuRef = menu;
 
-    // K_547924 port — edge-swipe opens the menu.
     KovaEdgeSwipeGR *swipe = [[KovaEdgeSwipeGR alloc]
         initWithTarget:self action:@selector(onEdgeSwipe:)];
     swipe.maximumNumberOfTouches = 1;

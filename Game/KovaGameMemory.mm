@@ -5,8 +5,6 @@
 #include <mach-o/loader.h>
 #include <string.h>
 
-// <mach/mach_vm.h> is macOS-only. Declare the 64-bit mach_vm_* calls we need;
-// libSystem links them fine on iOS.
 extern "C" {
 typedef uint64_t mach_vm_address_t;
 typedef uint64_t mach_vm_size_t;
@@ -65,7 +63,6 @@ bool ReadBytes(uintptr_t addr, void* out, size_t len) {
 bool WriteBytes(uintptr_t addr, const void* in, size_t len) {
     if (!in || !len || !addr) return false;
 
-    // First make the page writable.
     mach_vm_address_t pageStart = addr & ~((mach_vm_address_t)0xFFF);
     mach_vm_size_t    pageLen   = ((addr + len) - pageStart + 0xFFF) & ~((mach_vm_address_t)0xFFF);
 
@@ -73,7 +70,6 @@ bool WriteBytes(uintptr_t addr, const void* in, size_t len) {
                                         pageStart, pageLen, FALSE,
                                         VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
     if (kr != KERN_SUCCESS) {
-        // Try without VM_PROT_COPY (non __TEXT regions)
         kr = mach_vm_protect(mach_task_self(),
                               pageStart, pageLen, FALSE,
                               VM_PROT_READ | VM_PROT_WRITE);
@@ -86,13 +82,10 @@ bool WriteBytes(uintptr_t addr, const void* in, size_t len) {
                        (mach_msg_type_number_t)len);
     bool ok = (kr == KERN_SUCCESS);
 
-    // Restore original protection (RX — common for __TEXT, R only for __DATA_CONST).
-    // We don't know the original, so just pin to RX. For __DATA regions this is
-    // harmless (readable + executable data).
     (void)mach_vm_protect(mach_task_self(),
                           pageStart, pageLen, FALSE,
                           VM_PROT_READ | VM_PROT_EXECUTE);
     return ok;
 }
 
-} // namespace KovaGM
+}

@@ -1,14 +1,11 @@
 #pragma once
-// Hack feature state — only ESP + Aimbot. MISC removed per Phase 1 cleanup.
-// The menu writes here, ESP::Draw and Aimbot::Tick read here.
 
 #include <cstdint>
 
 namespace Hacks {
 
 struct State {
-    // ---- ESP ----
-    bool esp = false;          // master toggle
+    bool esp = false;
     bool espBox = false;
     bool espHealth = false;
     bool espName = false;
@@ -16,17 +13,16 @@ struct State {
     bool espSkeleton = false;
     bool espCount = false;
     bool espLine = false;
-    bool espDebugAll = false;  // draw EVERY pawn regardless of team/alive — diagnostic
+    bool espDebugAll = false;
 
-    // ---- Aimbot ----
-    bool aimbot = false;       // master toggle
+    bool aimbot = false;
     bool bulletTrack = false;
     bool hideFov = false;
-    int  aimStrength = 0;      // 0..4
-    int  aimTrigger = 0;       // 0=none 1=shoot 2=scope
-    int  aimTarget = 0;        // 0=head 1=chest 2=body
+    int  aimStrength = 0;
+    int  aimTrigger = 0;
+    int  aimTarget = 0;
     float aimFov = 150.f;
-    float aim = 50.f;          // smoothing %
+    float aim = 50.f;
 };
 
 extern State state;
@@ -34,4 +30,4 @@ extern State state;
 void Init();
 void Tick();
 
-} // namespace Hacks
+}

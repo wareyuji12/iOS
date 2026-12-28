@@ -1,22 +1,3 @@
-// ============================================================================
-// KovaHax crash + exception logger.
-//
-// On any signal (SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE, SIGPIPE) OR
-// uncaught NSException, write a full report to:
-//
-//    <NSHomeDirectory>/Documents/KovaHax_crash_YYYYMMDD_HHMMSS.log
-//
-// Also drops a "KovaHax_alive.txt" sentinel on install so you know the
-// dylib ran even if the game never crashed. Every log is appended to a
-// single "KovaHax_log.txt" so you have one scrollable file in Files.
-//
-// The report captures:
-//   - timestamp, signal name, fault address, pid/tid
-//   - 64-frame backtrace via backtrace() + backtrace_symbols()
-//   - loaded image list (name + base) so you can translate offsets
-//   - CPU register state (via ucontext_t) on arm64
-//   - bundle id, app version, iOS version
-// ============================================================================
 #import "KovaCrashLog.h"
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -33,7 +14,7 @@
 #import <mach/mach.h>
 
 static char       sDocsPath[1024] = {0};
-static char       sLogPath[1200]  = {0};   // KovaHax_log.txt (append)
+static char       sLogPath[1200]  = {0};
 static pthread_mutex_t sLogMutex  = PTHREAD_MUTEX_INITIALIZER;
 static bool       sInstalled      = false;
 
@@ -79,19 +60,13 @@ static void KovaLog_Timestamp(char* out, size_t cap) {
              tmv.tm_hour, tmv.tm_min, tmv.tm_sec, (int)(tv.tv_usec / 1000));
 }
 
-// ---------------------------------------------------------------------------
-// Signal handler. ASYNC-SIGNAL-SAFE operations only inside the handler
-// itself: open, write, _exit. We precompute buffers and avoid stdio.
-// ---------------------------------------------------------------------------
 static void KovaLog_WriteSignalFile(int sig, siginfo_t* info, void* uctx) {
     (void)uctx;
 
-    // Build per-crash filename with timestamp
     char tsbuf[32];
     KovaLog_Timestamp(tsbuf, sizeof(tsbuf));
     char fname[1400];
     snprintf(fname, sizeof(fname), "%s/KovaHax_crash_%s.log", sDocsPath, tsbuf);
-    // sanitize spaces/colons in filename
     for (char* p = fname; *p; ++p) { if (*p == ' ' || *p == ':') *p = '_'; }
 
     int fd = open(fname, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -123,13 +98,10 @@ static void KovaLog_WriteSignalFile(int sig, siginfo_t* info, void* uctx) {
              getpid(), (unsigned long long)(uintptr_t)pthread_self());
     WR(line);
 
-    // Backtrace (64 frames max)
     WR("\n--- backtrace ---\n");
     void* callstack[64];
     int frames = backtrace(callstack, 64);
     snprintf(line, sizeof(line), "frames: %d\n", frames);  WR(line);
-    // backtrace_symbols uses malloc; may not be async-safe. Risk it —
-    // if it deadlocks, kernel kills us anyway and we still get fd closed.
     char** syms = backtrace_symbols(callstack, frames);
     if (syms) {
         for (int i = 0; i < frames; i++) {
@@ -138,16 +110,13 @@ static void KovaLog_WriteSignalFile(int sig, siginfo_t* info, void* uctx) {
                 WR(line);
             }
         }
-        // we DO NOT free(syms) — safer in a signal handler
     } else {
-        // raw addresses
         for (int i = 0; i < frames; i++) {
             snprintf(line, sizeof(line), "  %2d  %p\n", i, callstack[i]);
             WR(line);
         }
     }
 
-    // Loaded image list — translate offsets
     WR("\n--- loaded images ---\n");
     uint32_t nImages = _dyld_image_count();
     snprintf(line, sizeof(line), "image_count: %u\n", nImages);  WR(line);
@@ -155,14 +124,12 @@ static void KovaLog_WriteSignalFile(int sig, siginfo_t* info, void* uctx) {
         const char* name = _dyld_get_image_name(i);
         const struct mach_header* mh = _dyld_get_image_header(i);
         if (!name || !mh) continue;
-        // short-name only (basename)
         const char* slash = strrchr(name, '/');
         const char* base  = slash ? slash + 1 : name;
         snprintf(line, sizeof(line), "  %p  %s\n", (void*)mh, base);
         WR(line);
     }
 
-    // ucontext register dump on arm64
     #if defined(__arm64__) || defined(__aarch64__)
     if (uctx) {
         ucontext_t* uc = (ucontext_t*)uctx;
@@ -193,7 +160,6 @@ static void KovaLog_WriteSignalFile(int sig, siginfo_t* info, void* uctx) {
     WR("\n===== END =====\n");
     close(fd);
 
-    // Append a one-line summary to the rolling log
     char summary[1024];
     snprintf(summary, sizeof(summary),
              "[%s] CRASH %s at %p  (full dump: %s)\n",
@@ -209,7 +175,6 @@ static void KovaLog_WriteSignalFile(int sig, siginfo_t* info, void* uctx) {
 
 static void KovaLog_SignalHandler(int sig, siginfo_t* info, void* uctx) {
     KovaLog_WriteSignalFile(sig, info, uctx);
-    // Reset handler and re-raise so the OS gets the proper termination
     struct sigaction dfl; memset(&dfl, 0, sizeof(dfl));
     dfl.sa_handler = SIG_DFL;
     sigaction(sig, &dfl, NULL);
@@ -235,9 +200,6 @@ static void KovaLog_InstallSignals(void) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// ObjC uncaught exception
-// ---------------------------------------------------------------------------
 static void KovaLog_NSHandler(NSException* ex) {
     char ts[32]; KovaLog_Timestamp(ts, sizeof(ts));
     NSString* name     = ex.name     ?: @"(nil)";
@@ -257,12 +219,6 @@ static void KovaLog_NSHandler(NSException* ex) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Public entry
-// ---------------------------------------------------------------------------
-// On next launch, if a previous-session log exists, load it onto the
-// system pasteboard so the user can just paste it anywhere (iMessage,
-// Notes, Discord, email, bug report), and show it in an alert dialog.
 static void KovaLog_ReplayPreviousSession(void) {
     NSString* path = [NSString stringWithUTF8String:sLogPath];
     NSError* err = nil;
@@ -271,18 +227,15 @@ static void KovaLog_ReplayPreviousSession(void) {
                                                      error:&err];
     if (!content || content.length == 0) return;
 
-    // Tail: only the last ~8 KB so pasteboard isn't massive.
     if (content.length > 8192) {
         content = [content substringFromIndex:(content.length - 8192)];
     }
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        // Copy to clipboard
         [UIPasteboard generalPasteboard].string = content;
         NSLog(@"[sys] previous-session log copied to clipboard (%lu chars)",
               (unsigned long)content.length);
 
-        // Alert so user knows there's something to paste
         if (![UIApplication sharedApplication]) return;
         UIAlertController* a = [UIAlertController
             alertControllerWithTitle:@"KovaHax log on clipboard"
@@ -335,7 +288,6 @@ void KovaCrashLog_Install(void) {
     sInstalled = true;
     KovaLog_InitPath();
 
-    // Drop sentinel so user can confirm KovaHax ever loaded.
     char ts[32]; KovaLog_Timestamp(ts, sizeof(ts));
     char buf[512];
     snprintf(buf, sizeof(buf),
@@ -356,7 +308,6 @@ void KovaCrashLog_Install(void) {
     KovaLog_InstallSignals();
     NSSetUncaughtExceptionHandler(&KovaLog_NSHandler);
 
-    // After app is ready, surface the previous log via clipboard + alert.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         KovaLog_ReplayPreviousSession();

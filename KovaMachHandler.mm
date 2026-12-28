@@ -1,13 +1,3 @@
-// ============================================================================
-// KovaMachHandler — eats faults from OUR OWN dylib silently.
-//
-// Technique: subscribe to EXC_MASK_BAD_ACCESS/BAD_INSTRUCTION/ARITHMETIC on
-// our task, run a hand-rolled mach_msg loop (no MIG), on each exception:
-//   1. parse the raw mach exception message
-//   2. thread_get_state(ARM_THREAD_STATE64)
-//   3. if PC is inside our dylib → PC += 4, thread_set_state, reply SUCCESS
-//   4. else reply FAILURE (default crash path runs, KovaCrashLog logs it)
-// ============================================================================
 #import <Foundation/Foundation.h>
 #import "KovaMachHandler.h"
 #include <mach/mach.h>
@@ -33,8 +23,6 @@ static inline bool KovaMach_InOurRange(uintptr_t pc) {
     return b != 0 && pc >= b && pc < e;
 }
 
-// Raw exception message format (matches Darwin's mach_exc_raise request).
-// See: xnu osfmk/mach/exc.defs — exception_raise (msgh_id = 2401).
 #pragma pack(push, 4)
 typedef struct {
     mach_msg_header_t    header;
@@ -44,7 +32,7 @@ typedef struct {
     NDR_record_t         NDR;
     exception_type_t     exception;
     mach_msg_type_number_t code_count;
-    integer_t            code[2];        // 32-bit code
+    integer_t            code[2];
 } exc_raise_request_t;
 
 typedef struct {
@@ -54,7 +42,7 @@ typedef struct {
 } exc_raise_reply_t;
 #pragma pack(pop)
 
-static void* KovaMach_ServerThread(void* /*arg*/) {
+static void* KovaMach_ServerThread(void* ) {
     pthread_setname_np("KovaMachSrv");
     exc_raise_request_t req;
     exc_raise_reply_t   rep;
@@ -80,27 +68,24 @@ static void* KovaMach_ServerThread(void* /*arg*/) {
         kr = thread_get_state(thread, ARM_THREAD_STATE64,
                               (thread_state_t)&state, &cnt);
         if (kr == KERN_SUCCESS) {
-            // ARCHS = arm64 (not arm64e) — PC is a raw pointer, no PAC.
             uintptr_t pc = (uintptr_t)state.__pc;
             if (KovaMach_InOurRange(pc)) {
-                state.__pc = pc + 4;  // skip the faulting insn (ARM64 = 4 bytes)
+                state.__pc = pc + 4;
                 thread_set_state(thread, ARM_THREAD_STATE64,
                                  (thread_state_t)&state, ARM_THREAD_STATE64_COUNT);
                 retCode = KERN_SUCCESS;
             }
         }
 
-        // Drop the moved port refs so we don't leak them.
         mach_port_deallocate(mach_task_self(), req.thread.name);
         mach_port_deallocate(mach_task_self(), req.task.name);
 
-        // Build reply.
         memset(&rep, 0, sizeof(rep));
         rep.header.msgh_bits        = MACH_MSGH_BITS(MACH_MSGH_BITS_REMOTE(req.header.msgh_bits), 0);
         rep.header.msgh_size        = sizeof(rep);
         rep.header.msgh_remote_port = req.header.msgh_remote_port;
         rep.header.msgh_local_port  = MACH_PORT_NULL;
-        rep.header.msgh_id          = req.header.msgh_id + 100;  // reply id
+        rep.header.msgh_id          = req.header.msgh_id + 100;
         rep.NDR                     = req.NDR;
         rep.RetCode                 = retCode;
 

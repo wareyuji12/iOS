@@ -1,23 +1,3 @@
-// ============================================================================
-// KovaMenu — port of kemhour's K_ca2863 main menu VC.
-//
-// Mirrors his ivar layout:
-//   - menuView, displayLink, menuGesture (edge-swipe)
-//   - activeTabIndex (0=ESP 1=Aim 2=Memory 3=Misc)
-//   - sidebarButtons (NSArray<UIButton>) — one per tab
-//   - 4 pages: espPage, aimPage, memoryPage, miscPage (UIView containers)
-//   - searchResultsPage (UIScrollView)
-//   - searchField, searchBox
-//   - value labels pool: fovSizeValueLabel, aimStrengthValueLabel, etc.
-//   - buttons (NSDict key → UIButton) for programmatic row lookup
-//   - searchableItems (NSMutableArray for search index)
-//
-// Mirrors his builder methods (by shape, not name):
-//   KovaBuildSwitch   → m_6ba058:toggleID:y:bW:x:parent:
-//   KovaBuildSlider   → m_368139:...:min:max:value:...
-//   KovaBuildButton   → m_210858:frame:action:
-//   KovaBuildSection  → m_584e8e:y:x:parent:
-// ============================================================================
 #import "KovaMenu.h"
 #import <QuartzCore/QuartzCore.h>
 #include "../Hacks/Hacks.h"
@@ -29,9 +9,6 @@ typedef NS_ENUM(NSInteger, KovaTab) {
     KovaTabMisc   = 3,
 };
 
-// ---------------------------------------------------------------------------
-// Row widgets (match kemhour's layout — label left, control right)
-// ---------------------------------------------------------------------------
 @interface KovaRowSwitch : UIView
 @property (nonatomic, copy) void (^onChange)(BOOL);
 - (instancetype)initWithTitle:(NSString*)title value:(BOOL)v;
@@ -112,10 +89,6 @@ typedef NS_ENUM(NSInteger, KovaTab) {
 }
 @end
 
-// ---------------------------------------------------------------------------
-// KovaEdgeSwipe — port of K_547924: pan recognizer that only fires when the
-// touch starts near the left or right screen edge, with a travel threshold.
-// ---------------------------------------------------------------------------
 @interface KovaEdgeSwipe : UIPanGestureRecognizer
 @property (nonatomic, assign) BOOL fromLeftEdge;
 @property (nonatomic, assign) CGFloat edgeWidth;
@@ -143,9 +116,6 @@ typedef NS_ENUM(NSInteger, KovaTab) {
 }
 @end
 
-// ---------------------------------------------------------------------------
-// KovaMenu — the main VC view
-// ---------------------------------------------------------------------------
 @interface KovaMenu () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIView *menuView;
 @property (nonatomic, strong) UIView *sidebar;
@@ -154,8 +124,8 @@ typedef NS_ENUM(NSInteger, KovaTab) {
 @property (nonatomic, strong) UIView   *searchBox;
 @property (nonatomic, strong) UITextField *searchField;
 @property (nonatomic, strong) NSMutableArray<UIButton*> *sidebarButtons;
-@property (nonatomic, strong) NSMutableDictionary *buttons;        // key → UIView (row)
-@property (nonatomic, strong) NSMutableArray *searchableItems;     // feature index
+@property (nonatomic, strong) NSMutableDictionary *buttons;
+@property (nonatomic, strong) NSMutableArray *searchableItems;
 @property (nonatomic, assign) NSInteger activeTabIndex;
 @property (nonatomic, assign) BOOL isOpen;
 @property (nonatomic, assign) CGPoint dragStart;
@@ -187,7 +157,6 @@ typedef NS_ENUM(NSInteger, KovaTab) {
     return self;
 }
 
-// ---- builder helpers (match kemhour's naming by shape) ----
 - (UIView*)buildSection:(NSString*)title inParent:(UIView*)parent atY:(CGFloat)y {
     UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(12, y, parent.bounds.size.width - 24, 16)];
     lbl.text = [title uppercaseString];
@@ -226,7 +195,6 @@ typedef NS_ENUM(NSInteger, KovaTab) {
     return row;
 }
 
-// ---- menu construction ----
 - (void)buildMenu {
     _menuView = [[UIView alloc] initWithFrame:self.bounds];
     _menuView.backgroundColor = [UIColor colorWithWhite:0.07 alpha:0.96];
@@ -236,7 +204,6 @@ typedef NS_ENUM(NSInteger, KovaTab) {
     _menuView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self addSubview:_menuView];
 
-    // Title bar (drag handle)
     UIView *titleBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, _menuView.bounds.size.width, 34)];
     titleBar.backgroundColor = [UIColor colorWithWhite:0.04 alpha:1];
     titleBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
@@ -250,7 +217,6 @@ typedef NS_ENUM(NSInteger, KovaTab) {
     t.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
     [titleBar addSubview:t];
 
-    // Status dot (session alive indicator)
     UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(90, 13, 8, 8)];
     dot.backgroundColor = [UIColor colorWithRed:0.12 green:0.9 blue:0.4 alpha:1.0];
     dot.layer.cornerRadius = 4;
@@ -269,7 +235,6 @@ typedef NS_ENUM(NSInteger, KovaTab) {
         initWithTarget:self action:@selector(dragTitle:)];
     [titleBar addGestureRecognizer:drag];
 
-    // Sidebar (ESP / Aim / Memory / Misc)
     const CGFloat sideW = 108;
     _sidebar = [[UIView alloc] initWithFrame:CGRectMake(0, 34, sideW, _menuView.bounds.size.height - 34)];
     _sidebar.backgroundColor = [UIColor colorWithWhite:0.05 alpha:1];
@@ -294,7 +259,6 @@ typedef NS_ENUM(NSInteger, KovaTab) {
         ty += 38;
     }
 
-    // Section title bar across the top of the content pane
     _sectionTitleLabel = [[UILabel alloc] initWithFrame:
         CGRectMake(sideW + 12, 38, _menuView.bounds.size.width - sideW - 24, 24)];
     _sectionTitleLabel.textColor = UIColor.whiteColor;
@@ -302,7 +266,6 @@ typedef NS_ENUM(NSInteger, KovaTab) {
     _sectionTitleLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [_menuView addSubview:_sectionTitleLabel];
 
-    // Content scroll view
     _content = [[UIScrollView alloc] initWithFrame:
         CGRectMake(sideW, 64, _menuView.bounds.size.width - sideW,
                    _menuView.bounds.size.height - 64)];

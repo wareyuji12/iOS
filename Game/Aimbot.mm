@@ -10,10 +10,7 @@ namespace Aimbot {
 
 static const char* s_skipReason = "idle";
 
-static void ApplyAimTarget(void* /*player*/) {
-    // AimAssist setter RVA not yet dumped — no-op. FOV + target pick still
-    // run so the FOV circle draws and a "locked" state is reported; actually
-    // moving the aim is deferred until we have the RVA.
+static void ApplyAimTarget(void* ) {
 }
 
 float FovRadius() {
@@ -72,4 +69,4 @@ void Tick(float screenWpt, float screenHpt) {
 
 const char* LastSkipReason() { return s_skipReason; }
 
-} // namespace Aimbot
+}
