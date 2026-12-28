@@ -120,8 +120,10 @@ struct KovaVec2 { float x, y; };
 - (void)start {
     if (_displayLink) return;
     _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
-    _displayLink.preferredFramesPerSecond = 15;
+    _displayLink.preferredFramesPerSecond = 30;
     [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+
+    ESP::StartSnapshot();
 
     NSOperationQueue *mq = NSOperationQueue.mainQueue;
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
@@ -129,22 +131,26 @@ struct KovaVec2 { float x, y; };
                     object:nil queue:mq usingBlock:^(NSNotification *n){
         (void)n;
         self->_displayLink.paused = YES;
+        ESP::StopSnapshot();
     }];
     [nc addObserverForName:UIApplicationWillEnterForegroundNotification
                     object:nil queue:mq usingBlock:^(NSNotification *n){
         (void)n;
         self->_displayLink.paused = NO;
+        ESP::StartSnapshot();
     }];
     [nc addObserverForName:UIApplicationDidBecomeActiveNotification
                     object:nil queue:mq usingBlock:^(NSNotification *n){
         (void)n;
         self->_displayLink.paused = NO;
+        ESP::StartSnapshot();
     }];
 }
 
 - (void)stop {
     [_displayLink invalidate];
     _displayLink = nil;
+    ESP::StopSnapshot();
 }
 
 static inline void KovaDraw_Box(CGMutablePathRef path, KovaVec2 center, KovaVec2 size, int cornerStyle) {
@@ -288,12 +294,7 @@ static CGMutablePathRef GetFillBatchPath(std::vector<FillBatch>& batches, uint32
     Unity::ThreadAttach();
 
     if (Hacks::state.esp) {
-        static CFTimeInterval lastEnum = 0;
-        CFTimeInterval now = CACurrentMediaTime();
-        if (now - lastEnum >= 0.5) {
-            lastEnum = now;
-            ESP::Collect(_prims, (float)sz.width, (float)sz.height);
-        }
+        ESP::Collect(_prims, (float)sz.width, (float)sz.height);
     } else {
         _prims.clear();
     }

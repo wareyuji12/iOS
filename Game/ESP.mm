@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
+#include <atomic>
+#include <mutex>
 #include <mach/mach_time.h>
 
 namespace ESP {
@@ -43,188 +45,185 @@ static inline Prim MakeText(float x, float y, const char* t, uint32_t rgba) {
     return p;
 }
 
+struct PawnSnapshot {
+    void* pawn;
+    Unity::Vector3 feetW;
+    Unity::Vector3 headW;
+    float health;
+    int   team;
+    bool  isBot;
+};
+
+struct SnapshotFrame {
+    std::vector<PawnSnapshot> pawns;
+    Unity::Vector3 localPos{0,0,0};
+    int localTeam = -1;
+    bool valid = false;
+};
+
+static SnapshotFrame s_snapA, s_snapB;
+static std::atomic<int> s_active{0};
+static std::mutex       s_writeMutex;
+static dispatch_source_t s_snapTimer = nullptr;
+static dispatch_queue_t  s_snapQueue = nullptr;
+
 static uint64_t NowMs() {
     static mach_timebase_info_data_t tb = {0, 0};
     if (tb.denom == 0) mach_timebase_info(&tb);
     return (mach_absolute_time() * tb.numer / tb.denom) / 1000000ull;
 }
 
-static void EmitSkeleton(std::vector<Prim>& out,
-                         void* player,
-                         float screenWpt, float screenHpt,
-                         uint32_t rgba) {
-    Unity::Vector3 bw[Unity::BONE_COUNT];
-    bool bv[Unity::BONE_COUNT];
-    if (Unity::PlayerSkeleton(player, bw, bv) < 4) return;
+static void TakeSnapshot() {
+    if (!Hacks::state.esp) return;
+    if (!Offsets::EspReady()) return;
+    if (!Unity::InMatch()) return;
 
-    Unity::Vector3 bs[Unity::BONE_COUNT];
-    bool sp[Unity::BONE_COUNT] = {};
-    for (int b = 0; b < Unity::BONE_COUNT; ++b) {
-        if (bv[b]) sp[b] = Unity::ProjectUIKit(bw[b], screenWpt, screenHpt, bs[b]);
+    Unity::ThreadAttach();
+
+    void* local = Unity::LocalPlayer();
+    Unity::Vector3 localPos = local ? Unity::PlayerPosition(local) : (Unity::Vector3){0,0,0};
+    int localTeam = local ? Unity::PlayerTeam(local) : -1;
+
+    void* list[64] = {};
+    int n = Unity::EnumerateOtherPlayers(list, 64);
+    if (n <= 0) return;
+
+    std::lock_guard<std::mutex> lk(s_writeMutex);
+    SnapshotFrame& dst = (s_active.load() == 0) ? s_snapB : s_snapA;
+    dst.pawns.clear();
+    dst.pawns.reserve(n);
+    dst.localPos = localPos;
+    dst.localTeam = localTeam;
+
+    const float maxDist = s_maxDist;
+    const float maxDist2 = maxDist * maxDist;
+
+    for (int i = 0; i < n; i++) {
+        void* p = list[i];
+        if (!p || p == local) continue;
+        if (Unity::PlayerIsDead(p)) continue;
+
+        PawnSnapshot ps;
+        ps.pawn   = p;
+        ps.feetW  = Unity::PlayerPosition(p);
+        ps.headW  = Unity::PlayerHeadPosition(p);
+        ps.health = Unity::PlayerHealth(p);
+        ps.team   = Unity::PlayerTeam(p);
+        ps.isBot  = Unity::PlayerIsBot(p);
+
+        float d2 = Dist2(localPos.x, localPos.y, localPos.z,
+                         ps.feetW.x, ps.feetW.y, ps.feetW.z);
+        if (d2 > maxDist2) continue;
+        if (!ps.isBot && ps.team == localTeam) continue;
+
+        dst.pawns.push_back(ps);
     }
 
-    auto link = [&](int a, int b) {
-        if (sp[a] && sp[b]) {
-            out.push_back(MakeLine(bs[a].x, bs[a].y, bs[b].x, bs[b].y, rgba, 1.25f));
-        }
-    };
+    dst.valid = true;
+    s_active.store((&dst == &s_snapA) ? 0 : 1);
+}
 
-    if (sp[Unity::BONE_NECK]) {
-        link(Unity::BONE_HEAD, Unity::BONE_NECK);
-        link(Unity::BONE_NECK, Unity::BONE_CHEST);
-        link(Unity::BONE_NECK, Unity::BONE_L_SHOULDER);
-        link(Unity::BONE_NECK, Unity::BONE_R_SHOULDER);
-    } else {
-        link(Unity::BONE_HEAD, Unity::BONE_CHEST);
-        link(Unity::BONE_CHEST, Unity::BONE_L_SHOULDER);
-        link(Unity::BONE_CHEST, Unity::BONE_R_SHOULDER);
-    }
+void StartSnapshot() {
+    if (s_snapTimer) return;
+    s_snapQueue = dispatch_queue_create("com.kova.esp.snap",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
+                                                 QOS_CLASS_USER_INITIATED, 0));
+    s_snapTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, s_snapQueue);
+    dispatch_source_set_timer(s_snapTimer, DISPATCH_TIME_NOW,
+                               250ull * NSEC_PER_MSEC, 20ull * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(s_snapTimer, ^{
+        @try { TakeSnapshot(); } @catch (...) {}
+    });
+    dispatch_resume(s_snapTimer);
+    NSLog(@"[sys][ESP] snapshot thread started (250ms)");
+}
 
-    link(Unity::BONE_CHEST, Unity::BONE_PELVIS);
+void StopSnapshot() {
+    if (!s_snapTimer) return;
+    dispatch_source_cancel(s_snapTimer);
+    s_snapTimer = nullptr;
+    s_snapQueue = nullptr;
+}
 
-    link(Unity::BONE_L_SHOULDER, Unity::BONE_L_ELBOW);
-    link(Unity::BONE_L_ELBOW,    Unity::BONE_L_HAND);
-    link(Unity::BONE_R_SHOULDER, Unity::BONE_R_ELBOW);
-    link(Unity::BONE_R_ELBOW,    Unity::BONE_R_HAND);
-
-    link(Unity::BONE_PELVIS,     Unity::BONE_L_THIGH);
-    link(Unity::BONE_L_THIGH,    Unity::BONE_L_KNEE);
-    link(Unity::BONE_L_KNEE,     Unity::BONE_L_FOOT);
-
-    link(Unity::BONE_PELVIS,     Unity::BONE_R_THIGH);
-    link(Unity::BONE_R_THIGH,    Unity::BONE_R_KNEE);
-    link(Unity::BONE_R_KNEE,     Unity::BONE_R_FOOT);
+static inline Unity::Vector3 UnityToUIKit(Unity::Vector3 v, float screenHpt) {
+    return { v.x, screenHpt - v.y, v.z };
 }
 
 void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
     out.clear();
     if (screenWpt <= 0.f || screenHpt <= 0.f) { s_skipReason = "invalid viewport"; return; }
     if (!Hacks::state.esp) { s_skipReason = "master off"; return; }
-    if (!Offsets::EspReady()) { s_skipReason = "offsets unresolved"; return; }
 
-    if (!Unity::BeginFrame(screenWpt, screenHpt)) { s_skipReason = "not in match"; return; }
+    std::vector<PawnSnapshot> snapshot;
+    Unity::Vector3 localPos;
+    {
+        std::lock_guard<std::mutex> lk(s_writeMutex);
+        const SnapshotFrame* src = (s_active.load() == 0) ? &s_snapA : &s_snapB;
+        if (!src->valid || src->pawns.empty()) { s_skipReason = "no snapshot"; return; }
+        snapshot = src->pawns;
+        localPos = src->localPos;
+    }
 
-    void* local = Unity::LocalPlayer();
-    int localTeam = local ? Unity::PlayerTeam(local) : -1;
-    Unity::Vector3 localPos = local ? Unity::PlayerPosition(local) : (Unity::Vector3){0,0,0};
-
-    void* list[128] = {};
-    int rawCount = Unity::EnumerateOtherPlayers(list, 128);
-    if (rawCount <= 0) { s_skipReason = "no enemies in list"; return; }
-
-    const float maxDist = s_maxDist;
-    const float maxDist2 = maxDist * maxDist;
-    const float skelMaxDist2 = 150.f * 150.f;
     const uint32_t playerRed = Pack(255,  40,  40, 230);
     const uint32_t botGreen  = Pack( 40, 230,  80, 220);
-    const uint32_t debugCyan = Pack( 40, 200, 230, 200);
     const uint32_t healthBg  = Pack(  0,   0,   0, 160);
 
-    const bool debugPass = Hacks::state.espDebugAll;
     int drawn = 0;
-    int enemyCount = 0;
     float sampleX = 0, sampleY = 0;
 
-    for (int i = 0; i < rawCount; i++) {
-        void* p = list[i];
-        if (!p) continue;
-        if (p == local && !debugPass) continue;
-        if (!debugPass && Unity::PlayerIsDead(p)) continue;
+    for (const auto& ps : snapshot) {
+        Unity::Vector3 sFeet = UnityToUIKit(Unity::WorldToScreen(ps.feetW), screenHpt);
+        Unity::Vector3 sHead = UnityToUIKit(Unity::WorldToScreen(ps.headW), screenHpt);
+        if (sFeet.z <= 0 || sHead.z <= 0) continue;
+        if (!std::isfinite(sFeet.x) || !std::isfinite(sHead.x)) continue;
+        if (sFeet.x < 0 || sFeet.x > screenWpt) continue;
+        if (sHead.y > screenHpt || sFeet.y < 0) continue;
 
-        bool isBot = Unity::PlayerIsBot(p);
-        int team = Unity::PlayerTeam(p);
-        if (!debugPass && !isBot && team == localTeam) continue;
-
-        enemyCount++;
-
-        Unity::Vector3 feetW = Unity::PlayerPosition(p);
-        float d2 = Dist2(localPos.x, localPos.y, localPos.z, feetW.x, feetW.y, feetW.z);
-        if (!debugPass && d2 > maxDist2) continue;
-
-        Unity::Vector3 sFeet{};
-        if (!Unity::ProjectUIKit(feetW, screenWpt, screenHpt, sFeet)) continue;
-
-        Unity::Vector3 headW = Unity::PlayerHeadPosition(p);
-        Unity::Vector3 sHead{};
-        if (!Unity::ProjectUIKit(headW, screenWpt, screenHpt, sHead)) continue;
-
-        float topY = std::min(sHead.y, sFeet.y);
-        float botY = std::max(sHead.y, sFeet.y);
-        float boxH = botY - topY;
+        float boxH = fabsf(sHead.y - sFeet.y);
         if (boxH < 2.f) continue;
         float boxW = boxH * 0.4f;
         float cx = (sFeet.x + sHead.x) * 0.5f;
 
-        if (cx + boxW * 0.5f < 0 || cx - boxW * 0.5f > screenWpt) continue;
-        if (topY > screenHpt || botY < 0) continue;
+        uint32_t color = ps.isBot ? botGreen : playerRed;
 
-        uint32_t color = debugPass ? debugCyan : (isBot ? botGreen : playerRed);
-
-        if (Hacks::state.espBox || debugPass) {
-            out.push_back(MakeBox(cx - boxW * 0.5f, topY, boxW, boxH, color, 2.0f));
+        if (Hacks::state.espBox) {
+            out.push_back(MakeBox(cx - boxW * 0.5f, sHead.y, boxW, boxH, color, 2.0f));
         }
-
-        if (Hacks::state.espSkeleton && (debugPass || d2 <= skelMaxDist2)) {
-            EmitSkeleton(out, p, screenWpt, screenHpt, color);
-        }
-
-        if (Hacks::state.espHealth && !debugPass) {
-            float maxHp = Unity::PlayerMaxHealth(p);
-            if (maxHp <= 0.f) maxHp = 100.f;
-            float hp = std::max(0.f, std::min(1.f, Unity::PlayerHealth(p) / maxHp));
-            out.push_back(MakeFill(cx - boxW * 0.5f - 6, topY, 4, boxH, healthBg));
-            uint32_t hpc = hp > 0.65f ? Pack( 40, 220,  60, 225)
-                         : hp > 0.35f ? Pack(235, 200,  30, 225)
-                         : hp > 0.15f ? Pack(245, 120,  20, 225)
-                                      : Pack(235,  40,  40, 225);
+        if (Hacks::state.espHealth) {
+            float hp = std::max(0.f, std::min(1.f, ps.health / 100.f));
+            out.push_back(MakeFill(cx - boxW * 0.5f - 6, sHead.y, 4, boxH, healthBg));
+            uint32_t hpc = Pack((uint8_t)(230 * (1.f - hp)),
+                                 (uint8_t)(220 * hp), 20, 220);
             out.push_back(MakeFill(cx - boxW * 0.5f - 6,
-                                   topY + boxH * (1.f - hp),
+                                   sHead.y + boxH * (1.f - hp),
                                    4, boxH * hp, hpc));
         }
-
-        if ((Hacks::state.espName || Hacks::state.espDistance) && !debugPass) {
+        if (Hacks::state.espDistance) {
+            float d = sqrtf(Dist2(localPos.x, localPos.y, localPos.z,
+                                   ps.feetW.x, ps.feetW.y, ps.feetW.z));
             char buf[32];
-            if (Hacks::state.espName && Hacks::state.espDistance) {
-                NSString *name = Unity::PlayerName(p);
-                std::snprintf(buf, sizeof(buf), "%.16s %.0fm",
-                              name ? name.UTF8String : "?", std::sqrt(d2));
-                out.push_back(MakeText(cx, topY - 14, buf, color));
-            } else if (Hacks::state.espName) {
-                NSString *name = Unity::PlayerName(p);
-                out.push_back(MakeText(cx, topY - 14, name ? name.UTF8String : "?", color));
-            } else {
-                std::snprintf(buf, sizeof(buf), "%s%.0fm",
-                              isBot ? "[B] " : "", std::sqrt(d2));
-                out.push_back(MakeText(cx, botY + 2, buf, color));
-            }
+            std::snprintf(buf, sizeof(buf), "%s%.0fm", ps.isBot ? "[B] " : "", d);
+            out.push_back(MakeText(cx, sHead.y + boxH + 2, buf, color));
         }
-
-        if (Hacks::state.espLine && !debugPass) {
+        if (Hacks::state.espLine) {
             out.push_back(MakeLine(screenWpt * 0.5f, screenHpt * 0.9f,
-                                    cx, (topY + botY) * 0.5f, color, 1.4f));
+                                    cx, (sFeet.y + sHead.y) * 0.5f, color, 1.4f));
         }
-
-        sampleX = cx; sampleY = (topY + botY) * 0.5f;
+        sampleX = cx; sampleY = (sFeet.y + sHead.y) * 0.5f;
         drawn++;
-    }
-
-    if (Hacks::state.espCount) {
-        char cbuf[32];
-        std::snprintf(cbuf, sizeof(cbuf), "Enemies: %d", enemyCount);
-        out.push_back(MakeText(screenWpt * 0.5f, 24.f, cbuf, Pack(255, 255, 255, 240)));
     }
 
     static uint64_t lastLogMs = 0;
     uint64_t now = NowMs();
-    if (now - lastLogMs > 1000ull) {
+    if (now - lastLogMs > 2000ull) {
         lastLogMs = now;
-        NSLog(@"[KovaHax][ESP] base=0x%lx match=%p size=%d drawn=%d sample=(%.1f,%.1f)",
+        NSLog(@"[KovaHax][ESP] base=0x%lx match=%p size=%zu drawn=%d sample=(%.1f,%.1f)",
               (unsigned long)KovaGM::CodmBase(),
               Unity::MatchGamePtr(),
-              rawCount, drawn, sampleX, sampleY);
+              snapshot.size(), drawn, sampleX, sampleY);
     }
 
-    s_skipReason = drawn > 0 ? "ok" : "no visible enemies";
+    s_skipReason = drawn > 0 ? "ok" : "no visible";
 }
 
 const char* LastSkipReason() { return s_skipReason; }

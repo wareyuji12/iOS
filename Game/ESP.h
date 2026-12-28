@@ -21,6 +21,9 @@ struct Prim {
 
 void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt);
 
+void StartSnapshot();
+void StopSnapshot();
+
 const char* LastSkipReason();
 float MaxDistance();
 void SetMaxDistance(float meters);
