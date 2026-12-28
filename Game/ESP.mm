@@ -178,6 +178,8 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
     if (screenWpt <= 0.f || screenHpt <= 0.f) { s_skipReason = "invalid viewport"; return; }
     if (!Hacks::state.esp) { s_skipReason = "master off"; return; }
 
+    Unity::BeginFrame(screenWpt, screenHpt);
+
     double now = CACurrentMediaTime();
     @try { IncrementalUpdate(now); } @catch (...) {}
 

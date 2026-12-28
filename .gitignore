@@ -6,3 +6,12 @@ dump*.cs
 *.ipa
 *.i64
 .DS_Store
+
+# Binaries / dumps
+Game/_bin/
+
+# Xcode
+xcuserdata/
+*.xcworkspace
+DerivedData/
+build/

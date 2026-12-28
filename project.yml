@@ -1,0 +1,107 @@
+name: KovaHax
+options:
+  bundleIdPrefix: com.kova
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "27.3"
+  createIntermediateGroups: true
+
+targets:
+  KovaHax:
+    type: library.dynamic
+    platform: iOS
+    sources:
+      - path: Tweak.mm
+      - path: KovaCrashLog.mm
+      - path: KovaMachHandler.mm
+      - path: KittyMemory
+        excludes:
+          - "*.h"
+      - path: Hacks
+        excludes:
+          - "*.h"
+      - path: Game
+        excludes:
+          - "*.h"
+          - "_bin"
+      - path: UI
+        excludes:
+          - "*.h"
+      - path: Bypass.h
+        buildPhase: none
+      - path: KovaCrashLog.h
+        buildPhase: none
+      - path: KovaMachHandler.h
+        buildPhase: none
+      - path: KittyMemory/KittyMemory.h
+        buildPhase: none
+      - path: KittyMemory/MemoryPatch.h
+        buildPhase: none
+      - path: KittyMemory/KittyUtils.h
+        buildPhase: none
+      - path: Hacks/Hacks.h
+        buildPhase: none
+      - path: Game/Unity.h
+        buildPhase: none
+      - path: Game/Offsets.h
+        buildPhase: none
+      - path: Game/KovaGameMemory.h
+        buildPhase: none
+      - path: Game/ESP.h
+        buildPhase: none
+      - path: Game/Aimbot.h
+        buildPhase: none
+      - path: UI/KovaOverlay.h
+        buildPhase: none
+      - path: UI/KovaMenu.h
+        buildPhase: none
+      - path: UI/KovaESPView.h
+        buildPhase: none
+      - path: UI/KovaSecureContainer.h
+        buildPhase: none
+
+    settings:
+      ARCHS: arm64
+      PRODUCT_NAME: KovaHax
+      MACH_O_TYPE: mh_dylib
+      DYLIB_INSTALL_NAME_BASE: "@rpath/APMDeviceInfoSupport_dylib.framework"
+      LD_DYLIB_INSTALL_NAME: "@rpath/APMDeviceInfoSupport_dylib.framework/APMDeviceInfoSupport_dylib"
+      CLANG_CXX_LANGUAGE_STANDARD: c++17
+      CLANG_ENABLE_OBJC_ARC: YES
+      CLANG_ENABLE_MODULES: NO
+      GCC_PREPROCESSOR_DEFINITIONS:
+        - KOVA_SAFE_MODE=0
+        - $(inherited)
+      HEADER_SEARCH_PATHS:
+        - $(SRCROOT)
+        - $(SRCROOT)/UI
+        - $(SRCROOT)/Game
+        - $(inherited)
+      OTHER_CFLAGS:
+        - -Wno-deprecated-declarations
+        - -Wno-unused-const-variable
+        - -Wno-unused-variable
+        - -Wno-unused-function
+        - $(inherited)
+      OTHER_CPLUSPLUSFLAGS:
+        - -Wno-deprecated-declarations
+        - -Wno-unused-const-variable
+        - -Wno-unused-variable
+        - -Wno-unused-function
+        - $(inherited)
+      SKIP_INSTALL: YES
+      CODE_SIGN_IDENTITY: ""
+      CODE_SIGNING_REQUIRED: NO
+      CODE_SIGNING_ALLOWED: NO
+      SUPPORTS_MACCATALYST: NO
+      TARGETED_DEVICE_FAMILY: "1,2"
+      ONLY_ACTIVE_ARCH: NO
+      VALID_ARCHS: arm64
+      EXCLUDED_ARCHS[sdk=iphonesimulator*]: arm64 x86_64
+
+    dependencies:
+      - sdk: UIKit.framework
+      - sdk: Foundation.framework
+      - sdk: QuartzCore.framework
+      - sdk: CoreGraphics.framework
+      - sdk: CoreText.framework

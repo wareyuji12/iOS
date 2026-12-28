@@ -1,0 +1,524 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		02B68479369E002E2FF38C0C /* Offsets.mm in Sources */ = {isa = PBXBuildFile; fileRef = 5366AF4269B624DDA6C556C4 /* Offsets.mm */; };
+		03F17B02E68A9AB89CC54AA1 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 41442B1C12F99B73D0F8C427 /* QuartzCore.framework */; };
+		0CF3A2C87CE094959DAF708B /* ESP.mm in Sources */ = {isa = PBXBuildFile; fileRef = 18CA46FC11CE2371A347ECBA /* ESP.mm */; };
+		426F96645B0F72F9254FDE8D /* KovaOverlay.mm in Sources */ = {isa = PBXBuildFile; fileRef = 52C5F79962EFF75E6CF3524F /* KovaOverlay.mm */; };
+		43659F638198049C650BD4C9 /* Unity.mm in Sources */ = {isa = PBXBuildFile; fileRef = F48AA41A7907CD45AA19632C /* Unity.mm */; };
+		454ADACFC46606C48D368480 /* MemoryPatch.mm in Sources */ = {isa = PBXBuildFile; fileRef = 4B6F6A513FA94A5F80378394 /* MemoryPatch.mm */; };
+		557F9CF7A2AF22CCAF4232BD /* Aimbot.mm in Sources */ = {isa = PBXBuildFile; fileRef = 2A3389009BBD9956F486EA25 /* Aimbot.mm */; };
+		773675758B43B6FB2A242466 /* KittyUtils.mm in Sources */ = {isa = PBXBuildFile; fileRef = 701349E90E7B496579767442 /* KittyUtils.mm */; };
+		8794A11E1A29019DB39FA01E /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A12F53E7607BB1AF3A1D4CB0 /* UIKit.framework */; };
+		A399CB0718CE2D84619F138C /* Hacks.mm in Sources */ = {isa = PBXBuildFile; fileRef = 2EE885B7F79810A32E255796 /* Hacks.mm */; };
+		ABB251C9D22199ED1E1E598B /* Tweak.mm in Sources */ = {isa = PBXBuildFile; fileRef = C4E6D0B251FF1BBC48ECD7EE /* Tweak.mm */; };
+		ADB84EF3D4C5D8B32D3AB4A3 /* KittyMemory.mm in Sources */ = {isa = PBXBuildFile; fileRef = D1A7C0EBC0D90A9D2AEA6C11 /* KittyMemory.mm */; };
+		C40171319CFAE6D0FEC24DFA /* KovaGameMemory.mm in Sources */ = {isa = PBXBuildFile; fileRef = A07F12817DFA2C7F27E67022 /* KovaGameMemory.mm */; };
+		C4F9D66590071AA883F40700 /* KovaMenu.mm in Sources */ = {isa = PBXBuildFile; fileRef = CBA0E8A44ED1ADF1F5119A8F /* KovaMenu.mm */; };
+		C652A7912487C02824E08BE5 /* KovaCrashLog.mm in Sources */ = {isa = PBXBuildFile; fileRef = 02D1B950B35FE0396EB37B24 /* KovaCrashLog.mm */; };
+		C923B39311156707B0464E0B /* CoreText.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = ECE5B41DA0C186AE293893B4 /* CoreText.framework */; };
+		DD82D38798EE232848B44B42 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6E9096AD51FA6DA9C9469ED8 /* CoreGraphics.framework */; };
+		DDB8CDDA1D21266446B9A402 /* Offsets.md in Resources */ = {isa = PBXBuildFile; fileRef = C24AF119E347A9256B17376A /* Offsets.md */; };
+		E84B1DE817190D37E0B0B293 /* KovaESPView.mm in Sources */ = {isa = PBXBuildFile; fileRef = 4B79FE33D18A760727D286AB /* KovaESPView.mm */; };
+		EC5A84AB34BAB70059390B07 /* KovaSecureContainer.mm in Sources */ = {isa = PBXBuildFile; fileRef = 1C0AE3770DF745145AE6D7E5 /* KovaSecureContainer.mm */; };
+		F67052116F54BF2C372A5DE8 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7BD80A27F62CC7A12BC7BFA7 /* Foundation.framework */; };
+		FBA7C498358A4C78C0E6A8CD /* KovaMachHandler.mm in Sources */ = {isa = PBXBuildFile; fileRef = 7830813BA72CC3CA3AC46C67 /* KovaMachHandler.mm */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		02D1B950B35FE0396EB37B24 /* KovaCrashLog.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = KovaCrashLog.mm; sourceTree = "<group>"; };
+		18CA46FC11CE2371A347ECBA /* ESP.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = ESP.mm; sourceTree = "<group>"; };
+		19A81BA4B792AEFEA03424AD /* KovaCrashLog.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KovaCrashLog.h; sourceTree = "<group>"; };
+		1C0AE3770DF745145AE6D7E5 /* KovaSecureContainer.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = KovaSecureContainer.mm; sourceTree = "<group>"; };
+		1E2A571C1A74804065A45A78 /* Bypass.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Bypass.h; sourceTree = "<group>"; };
+		274C0240709F1D8389254D22 /* KovaSecureContainer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KovaSecureContainer.h; sourceTree = "<group>"; };
+		2A3389009BBD9956F486EA25 /* Aimbot.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = Aimbot.mm; sourceTree = "<group>"; };
+		2A40BBB73C9C5C520B01827A /* Aimbot.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Aimbot.h; sourceTree = "<group>"; };
+		2EE885B7F79810A32E255796 /* Hacks.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = Hacks.mm; sourceTree = "<group>"; };
+		2F7FF735950F7686B4626EE6 /* Offsets.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Offsets.h; sourceTree = "<group>"; };
+		41442B1C12F99B73D0F8C427 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
+		41DBD0A40C0B8A43A1DFE30F /* KovaMachHandler.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KovaMachHandler.h; sourceTree = "<group>"; };
+		458FFE577AEAA8848582DC6C /* KovaOverlay.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KovaOverlay.h; sourceTree = "<group>"; };
+		4B6F6A513FA94A5F80378394 /* MemoryPatch.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MemoryPatch.mm; sourceTree = "<group>"; };
+		4B79FE33D18A760727D286AB /* KovaESPView.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = KovaESPView.mm; sourceTree = "<group>"; };
+		52C5F79962EFF75E6CF3524F /* KovaOverlay.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = KovaOverlay.mm; sourceTree = "<group>"; };
+		5366AF4269B624DDA6C556C4 /* Offsets.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = Offsets.mm; sourceTree = "<group>"; };
+		6E9096AD51FA6DA9C9469ED8 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
+		701349E90E7B496579767442 /* KittyUtils.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = KittyUtils.mm; sourceTree = "<group>"; };
+		77E84B472182EF2197D5CB07 /* KovaGameMemory.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KovaGameMemory.h; sourceTree = "<group>"; };
+		7830813BA72CC3CA3AC46C67 /* KovaMachHandler.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = KovaMachHandler.mm; sourceTree = "<group>"; };
+		7BD80A27F62CC7A12BC7BFA7 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
+		8B8E929AAF18B1F3EFB07208 /* Hacks.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Hacks.h; sourceTree = "<group>"; };
+		960E0853E550D1CC6D4A6E5C /* KovaESPView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KovaESPView.h; sourceTree = "<group>"; };
+		A07F12817DFA2C7F27E67022 /* KovaGameMemory.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = KovaGameMemory.mm; sourceTree = "<group>"; };
+		A12F53E7607BB1AF3A1D4CB0 /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+		ACF0D8E56776841523BDF6D4 /* KovaMenu.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KovaMenu.h; sourceTree = "<group>"; };
+		AEB3AAC5F060D4692781538E /* MemoryPatch.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MemoryPatch.h; sourceTree = "<group>"; };
+		C24AF119E347A9256B17376A /* Offsets.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = Offsets.md; sourceTree = "<group>"; };
+		C283069F15C3869C0DB23680 /* ESP.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ESP.h; sourceTree = "<group>"; };
+		C3347D7BF1BB8615B244E2C2 /* Unity.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Unity.h; sourceTree = "<group>"; };
+		C3571D5A298B40B9F32699E0 /* KovaHax.dylib */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "compiled.mach-o.dylib"; path = KovaHax.dylib; sourceTree = BUILT_PRODUCTS_DIR; };
+		C4E6D0B251FF1BBC48ECD7EE /* Tweak.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = Tweak.mm; sourceTree = "<group>"; };
+		CBA0E8A44ED1ADF1F5119A8F /* KovaMenu.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = KovaMenu.mm; sourceTree = "<group>"; };
+		D1A7C0EBC0D90A9D2AEA6C11 /* KittyMemory.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = KittyMemory.mm; sourceTree = "<group>"; };
+		E3FD108EE7083C8BDC520193 /* KittyUtils.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KittyUtils.h; sourceTree = "<group>"; };
+		ECE5B41DA0C186AE293893B4 /* CoreText.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreText.framework; path = System/Library/Frameworks/CoreText.framework; sourceTree = SDKROOT; };
+		F48AA41A7907CD45AA19632C /* Unity.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = Unity.mm; sourceTree = "<group>"; };
+		FC2E7C599054452C4B389828 /* KittyMemory.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KittyMemory.h; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A8CA2768CAFAD3FF1B54ADD5 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8794A11E1A29019DB39FA01E /* UIKit.framework in Frameworks */,
+				F67052116F54BF2C372A5DE8 /* Foundation.framework in Frameworks */,
+				03F17B02E68A9AB89CC54AA1 /* QuartzCore.framework in Frameworks */,
+				DD82D38798EE232848B44B42 /* CoreGraphics.framework in Frameworks */,
+				C923B39311156707B0464E0B /* CoreText.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		1C7FB9DF8F2957C43112EC35 /* Hacks */ = {
+			isa = PBXGroup;
+			children = (
+				8B8E929AAF18B1F3EFB07208 /* Hacks.h */,
+				2EE885B7F79810A32E255796 /* Hacks.mm */,
+			);
+			path = Hacks;
+			sourceTree = "<group>";
+		};
+		448F801AC95C1FCA13EEB2C0 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				C3571D5A298B40B9F32699E0 /* KovaHax.dylib */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		48DC4E452544BFC026216C71 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				6E9096AD51FA6DA9C9469ED8 /* CoreGraphics.framework */,
+				ECE5B41DA0C186AE293893B4 /* CoreText.framework */,
+				7BD80A27F62CC7A12BC7BFA7 /* Foundation.framework */,
+				41442B1C12F99B73D0F8C427 /* QuartzCore.framework */,
+				A12F53E7607BB1AF3A1D4CB0 /* UIKit.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		63036DEF28AB9D144DD2C7DD /* KittyMemory */ = {
+			isa = PBXGroup;
+			children = (
+				FC2E7C599054452C4B389828 /* KittyMemory.h */,
+				D1A7C0EBC0D90A9D2AEA6C11 /* KittyMemory.mm */,
+				E3FD108EE7083C8BDC520193 /* KittyUtils.h */,
+				701349E90E7B496579767442 /* KittyUtils.mm */,
+				AEB3AAC5F060D4692781538E /* MemoryPatch.h */,
+				4B6F6A513FA94A5F80378394 /* MemoryPatch.mm */,
+			);
+			path = KittyMemory;
+			sourceTree = "<group>";
+		};
+		63B5534A903B4F74CD4866BA = {
+			isa = PBXGroup;
+			children = (
+				1E2A571C1A74804065A45A78 /* Bypass.h */,
+				19A81BA4B792AEFEA03424AD /* KovaCrashLog.h */,
+				02D1B950B35FE0396EB37B24 /* KovaCrashLog.mm */,
+				41DBD0A40C0B8A43A1DFE30F /* KovaMachHandler.h */,
+				7830813BA72CC3CA3AC46C67 /* KovaMachHandler.mm */,
+				C4E6D0B251FF1BBC48ECD7EE /* Tweak.mm */,
+				F1309E6B7CB10DA1542AD1F3 /* Game */,
+				1C7FB9DF8F2957C43112EC35 /* Hacks */,
+				63036DEF28AB9D144DD2C7DD /* KittyMemory */,
+				E8AD2A0F103C59DCCD37720F /* UI */,
+				48DC4E452544BFC026216C71 /* Frameworks */,
+				448F801AC95C1FCA13EEB2C0 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		E8AD2A0F103C59DCCD37720F /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				960E0853E550D1CC6D4A6E5C /* KovaESPView.h */,
+				4B79FE33D18A760727D286AB /* KovaESPView.mm */,
+				ACF0D8E56776841523BDF6D4 /* KovaMenu.h */,
+				CBA0E8A44ED1ADF1F5119A8F /* KovaMenu.mm */,
+				458FFE577AEAA8848582DC6C /* KovaOverlay.h */,
+				52C5F79962EFF75E6CF3524F /* KovaOverlay.mm */,
+				274C0240709F1D8389254D22 /* KovaSecureContainer.h */,
+				1C0AE3770DF745145AE6D7E5 /* KovaSecureContainer.mm */,
+			);
+			path = UI;
+			sourceTree = "<group>";
+		};
+		F1309E6B7CB10DA1542AD1F3 /* Game */ = {
+			isa = PBXGroup;
+			children = (
+				2A40BBB73C9C5C520B01827A /* Aimbot.h */,
+				2A3389009BBD9956F486EA25 /* Aimbot.mm */,
+				C283069F15C3869C0DB23680 /* ESP.h */,
+				18CA46FC11CE2371A347ECBA /* ESP.mm */,
+				77E84B472182EF2197D5CB07 /* KovaGameMemory.h */,
+				A07F12817DFA2C7F27E67022 /* KovaGameMemory.mm */,
+				2F7FF735950F7686B4626EE6 /* Offsets.h */,
+				C24AF119E347A9256B17376A /* Offsets.md */,
+				5366AF4269B624DDA6C556C4 /* Offsets.mm */,
+				C3347D7BF1BB8615B244E2C2 /* Unity.h */,
+				F48AA41A7907CD45AA19632C /* Unity.mm */,
+			);
+			path = Game;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		FB64644BF119D1CB365CEDF6 /* KovaHax */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3B2A04948EB2ED7A986791F9 /* Build configuration list for PBXNativeTarget "KovaHax" */;
+			buildPhases = (
+				2E11B111ED0158A0C23A8894 /* Sources */,
+				DCF6775F192BF16A95F398D8 /* Resources */,
+				A8CA2768CAFAD3FF1B54ADD5 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KovaHax;
+			packageProductDependencies = (
+			);
+			productName = KovaHax;
+			productReference = C3571D5A298B40B9F32699E0 /* KovaHax.dylib */;
+			productType = "com.apple.product-type.library.dynamic";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		E5495460F907BB0C801BAFDC /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2730;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = 7920B2E716552AC2A7E930E2 /* Build configuration list for PBXProject "KovaHax" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 63B5534A903B4F74CD4866BA;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 448F801AC95C1FCA13EEB2C0 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				FB64644BF119D1CB365CEDF6 /* KovaHax */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		DCF6775F192BF16A95F398D8 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DDB8CDDA1D21266446B9A402 /* Offsets.md in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		2E11B111ED0158A0C23A8894 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				557F9CF7A2AF22CCAF4232BD /* Aimbot.mm in Sources */,
+				0CF3A2C87CE094959DAF708B /* ESP.mm in Sources */,
+				A399CB0718CE2D84619F138C /* Hacks.mm in Sources */,
+				ADB84EF3D4C5D8B32D3AB4A3 /* KittyMemory.mm in Sources */,
+				773675758B43B6FB2A242466 /* KittyUtils.mm in Sources */,
+				C652A7912487C02824E08BE5 /* KovaCrashLog.mm in Sources */,
+				E84B1DE817190D37E0B0B293 /* KovaESPView.mm in Sources */,
+				C40171319CFAE6D0FEC24DFA /* KovaGameMemory.mm in Sources */,
+				FBA7C498358A4C78C0E6A8CD /* KovaMachHandler.mm in Sources */,
+				C4F9D66590071AA883F40700 /* KovaMenu.mm in Sources */,
+				426F96645B0F72F9254FDE8D /* KovaOverlay.mm in Sources */,
+				EC5A84AB34BAB70059390B07 /* KovaSecureContainer.mm in Sources */,
+				454ADACFC46606C48D368480 /* MemoryPatch.mm in Sources */,
+				02B68479369E002E2FF38C0C /* Offsets.mm in Sources */,
+				ABB251C9D22199ED1E1E598B /* Tweak.mm in Sources */,
+				43659F638198049C650BD4C9 /* Unity.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		379937E26B6E16E2C5540901 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		8E93D7D6579A797751714A66 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A08FA65672A35FA6287B9CE4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CLANG_ENABLE_MODULES = NO;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				DYLIB_INSTALL_NAME_BASE = "@rpath/APMDeviceInfoSupport_dylib.framework";
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "arm64 x86_64";
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"KOVA_SAFE_MODE=0",
+					"$(inherited)",
+				);
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)",
+					"$(SRCROOT)/UI",
+					"$(SRCROOT)/Game",
+					"$(inherited)",
+				);
+				LD_DYLIB_INSTALL_NAME = "@rpath/APMDeviceInfoSupport_dylib.framework/APMDeviceInfoSupport_dylib";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MACH_O_TYPE = mh_dylib;
+				ONLY_ACTIVE_ARCH = NO;
+				OTHER_CFLAGS = (
+					"-Wno-deprecated-declarations",
+					"-Wno-unused-const-variable",
+					"-Wno-unused-variable",
+					"-Wno-unused-function",
+					"$(inherited)",
+				);
+				OTHER_CPLUSPLUSFLAGS = (
+					"-Wno-deprecated-declarations",
+					"-Wno-unused-const-variable",
+					"-Wno-unused-variable",
+					"-Wno-unused-function",
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.kova.KovaHax;
+				PRODUCT_NAME = KovaHax;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALID_ARCHS = arm64;
+			};
+			name = Debug;
+		};
+		CE5FDFCD5ADA572FEB838543 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CLANG_ENABLE_MODULES = NO;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_IDENTITY = "";
+				DYLIB_INSTALL_NAME_BASE = "@rpath/APMDeviceInfoSupport_dylib.framework";
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = "arm64 x86_64";
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"KOVA_SAFE_MODE=0",
+					"$(inherited)",
+				);
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)",
+					"$(SRCROOT)/UI",
+					"$(SRCROOT)/Game",
+					"$(inherited)",
+				);
+				LD_DYLIB_INSTALL_NAME = "@rpath/APMDeviceInfoSupport_dylib.framework/APMDeviceInfoSupport_dylib";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MACH_O_TYPE = mh_dylib;
+				ONLY_ACTIVE_ARCH = NO;
+				OTHER_CFLAGS = (
+					"-Wno-deprecated-declarations",
+					"-Wno-unused-const-variable",
+					"-Wno-unused-variable",
+					"-Wno-unused-function",
+					"$(inherited)",
+				);
+				OTHER_CPLUSPLUSFLAGS = (
+					"-Wno-deprecated-declarations",
+					"-Wno-unused-const-variable",
+					"-Wno-unused-variable",
+					"-Wno-unused-function",
+					"$(inherited)",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.kova.KovaHax;
+				PRODUCT_NAME = KovaHax;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALID_ARCHS = arm64;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		3B2A04948EB2ED7A986791F9 /* Build configuration list for PBXNativeTarget "KovaHax" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A08FA65672A35FA6287B9CE4 /* Debug */,
+				CE5FDFCD5ADA572FEB838543 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7920B2E716552AC2A7E930E2 /* Build configuration list for PBXProject "KovaHax" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8E93D7D6579A797751714A66 /* Debug */,
+				379937E26B6E16E2C5540901 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = E5495460F907BB0C801BAFDC /* Project object */;
+}
