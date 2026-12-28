@@ -10,7 +10,30 @@ namespace Aimbot {
 
 static const char* s_skipReason = "idle";
 
-static void ApplyAimTarget(void* ) {
+// Snap the local pawn's aim toward the target. We use the local pawn's head
+// position as the eye reference (CODM's FPS camera rides the head bone) and
+// aim at the target's head. Hacks::state.aimStrength is a 0–100 slider; 100
+// is a direct snap, lower values slerp from the current aim toward the goal.
+static void ApplyAimTarget(void* localPawn, void* targetPawn) {
+    if (!localPawn || !targetPawn) return;
+
+    Unity::Vector3 eye    = Unity::PlayerHeadPosition(localPawn);
+    Unity::Vector3 target = Unity::PlayerHeadPosition(targetPawn);
+    if (!std::isfinite(eye.x) || !std::isfinite(target.x)) return;
+
+    Unity::Quaternion goal = Unity::LookRotationYawPitch(eye, target);
+
+    int strength = Hacks::state.aimStrength;
+    if (strength <= 0) strength = 100;  // treat unset slider as full lock
+    if (strength > 100) strength = 100;
+
+    if (strength < 100) {
+        Unity::Quaternion cur = Unity::GetPawnAimRotation(localPawn);
+        float t = (float)strength / 100.f;
+        goal = Unity::SlerpQuat(cur, goal, t);
+    }
+
+    Unity::SetPawnAimRotation(localPawn, goal);
 }
 
 float FovRadius() {
@@ -74,7 +97,7 @@ void Tick(float screenWpt, float screenHpt) {
 
     if (!best) { s_skipReason = "no target"; return; }
 
-    ApplyAimTarget(best);
+    ApplyAimTarget(local, best);
     s_skipReason = "locked";
 }
 

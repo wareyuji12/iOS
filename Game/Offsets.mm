@@ -36,6 +36,7 @@ static void ResolveHardcoded() {
     table.Pawn_get_TeamId             = 0x1A5B6B4;
     table.Pawn_get_PlayerName         = 0x1A5B8E0;
     table.Pawn_get_IsBot              = 0x1A5B974;
+    table.Pawn_SetAimRotation         = 0x1A6C714;
 
     table.AT_get_IsAlive              = 0x242087C;
     table.ATI_get_Health              = 0x24246BC;
@@ -89,7 +90,11 @@ bool EspReady() {
         && KovaGM::CodmBase() != 0;
 }
 
-bool AimReady() { return EspReady() && table.Pawn_get_HeadPosition; }
+bool AimReady() {
+    return EspReady()
+        && table.Pawn_get_HeadPosition
+        && table.Pawn_SetAimRotation;
+}
 
 int ApplyRemoteJSON(const char*, int) { return 0; }
 

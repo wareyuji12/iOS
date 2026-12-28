@@ -430,6 +430,91 @@ void* LocalPlayer() {
 
 int32_t LocalTeam() { return PlayerTeam(LocalPlayer()); }
 
+// ─── Aim helpers ─────────────────────────────────────────────────────────
+
+typedef void (*SetAimRotation_t)(void* self, Quaternion value, Il2CppMethodInfo*);
+
+Quaternion LookRotationYawPitch(Vector3 from, Vector3 to) {
+    float dx = to.x - from.x;
+    float dy = to.y - from.y;
+    float dz = to.z - from.z;
+    float len = std::sqrt(dx*dx + dy*dy + dz*dz);
+    if (!std::isfinite(len) || len < 1e-4f) return {0, 0, 0, 1};
+    dx /= len; dy /= len; dz /= len;
+
+    // Unity YXZ Euler: Qy * Qx. yaw rotates +Z toward +X, pitch tilts up/down.
+    float yaw = std::atan2(dx, dz);
+    float pitch = -std::asin(std::max(-1.f, std::min(1.f, dy)));
+    float hy = yaw * 0.5f, hp = pitch * 0.5f;
+    float cy = std::cos(hy), sy = std::sin(hy);
+    float cp = std::cos(hp), sp = std::sin(hp);
+    return { cy*sp, sy*cp, -sy*sp, cy*cp };
+}
+
+Quaternion SlerpQuat(Quaternion a, Quaternion b, float t) {
+    float dot = a.x*b.x + a.y*b.y + a.z*b.z + a.w*b.w;
+    if (dot < 0.f) { b = { -b.x, -b.y, -b.z, -b.w }; dot = -dot; }
+    if (dot > 0.9995f) {
+        Quaternion out = {
+            a.x + t*(b.x - a.x),
+            a.y + t*(b.y - a.y),
+            a.z + t*(b.z - a.z),
+            a.w + t*(b.w - a.w),
+        };
+        float n = std::sqrt(out.x*out.x + out.y*out.y + out.z*out.z + out.w*out.w);
+        if (n < 1e-6f) return {0, 0, 0, 1};
+        return { out.x/n, out.y/n, out.z/n, out.w/n };
+    }
+    float theta0 = std::acos(dot);
+    float theta  = theta0 * t;
+    float s0 = std::sin(theta0 - theta) / std::sin(theta0);
+    float s1 = std::sin(theta)         / std::sin(theta0);
+    return {
+        a.x*s0 + b.x*s1,
+        a.y*s0 + b.y*s1,
+        a.z*s0 + b.z*s1,
+        a.w*s0 + b.w*s1,
+    };
+}
+
+Quaternion GetPawnAimRotation(void* pawn) {
+    // m_AimRotation is a plain Quaternion at 0x388 — read it directly.
+    if (!SaneUnityObject(pawn)) return {0, 0, 0, 1};
+    Quaternion q{};
+    if (!KovaGM::ReadBytes((uintptr_t)pawn + 0x388, &q, sizeof(q))) return {0, 0, 0, 1};
+    float n = q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w;
+    if (!std::isfinite(n) || n < 1e-6f) return {0, 0, 0, 1};
+    return q;
+}
+
+bool SetPawnAimRotation(void* pawn, Quaternion q) {
+    if (!SaneUnityObject(pawn)) return false;
+    if (!std::isfinite(q.x) || !std::isfinite(q.y) ||
+        !std::isfinite(q.z) || !std::isfinite(q.w)) return false;
+
+    // Direct field write — bypasses vtable so overrides in derived pawn
+    // types (OpenWorldPlayerPawn overrides slot 294) don't matter, and
+    // dodges any input-rate clamping Pawn.SetAimRotation might do inside.
+    // These are the four aim-rotation fields the game reads: m_AimRotation
+    // is replicated to the server, m_AimRotationLocal / m_SimulatedAimRotation
+    // drive the local view, m_MoveDataAimRotation is what the next MoveData
+    // packet carries.
+    uintptr_t base = (uintptr_t)pawn;
+    *((Quaternion*)(base + 0x388)) = q;  // m_AimRotation
+    *((Quaternion*)(base + 0x3B8)) = q;  // m_AimRotationLocal
+    *((Quaternion*)(base + 0x3C8)) = q;  // m_SimulatedAimRotation
+    *((Quaternion*)(base + 0x3E4)) = q;  // m_MoveDataAimRotation
+
+    // Belt-and-braces: also call the virtual Pawn.SetAimRotation so any
+    // animation/notification side effects fire. If the pawn is actually a
+    // derived type with its own override, we still miss the override —
+    // but the direct write above already set every field the override would
+    // touch.
+    void* fn = Fn(Offsets::table.Pawn_SetAimRotation);
+    if (fn) ((SetAimRotation_t)fn)(pawn, q, nullptr);
+    return true;
+}
+
 static inline bool ReadTransformPos(void* t, Vector3& outPos) {
     if (!SaneUnityObject(t)) return false;
     void* pInt = Fn(Offsets::table.Transform_INTERNAL_get_pos);

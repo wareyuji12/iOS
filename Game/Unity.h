@@ -64,4 +64,20 @@ NSString* PlayerName(void* player);
 void* LocalPlayer();
 int32_t LocalTeam();
 
+// Drive the local pawn's aim: writes directly into m_AimRotation via
+// Pawn.SetAimRotation (virtual slot 294 in the game's Pawn vtable).
+// Returns false if the IL2CPP method pointer isn't resolved yet.
+bool SetPawnAimRotation(void* pawn, Quaternion q);
+
+// Build the Quaternion that points `from` at `to` using Unity's YXZ Euler
+// convention (yaw around Y, pitch around X, no roll). Pure math — no IL2CPP.
+Quaternion LookRotationYawPitch(Vector3 from, Vector3 to);
+
+// Spherical lerp between two unit quaternions; t in [0, 1].
+Quaternion SlerpQuat(Quaternion a, Quaternion b, float t);
+
+// Read local pawn's cached aim rotation (for smoothing against the current
+// value). Returns identity if unavailable.
+Quaternion GetPawnAimRotation(void* pawn);
+
 }

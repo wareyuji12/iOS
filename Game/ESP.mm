@@ -55,6 +55,30 @@ struct PawnSlot {
     bool          dead;
     double        lastPosTime;
     bool          valid;
+    char          name[32];
+    bool          hasName;
+};
+
+// Skeleton bone pairs — each entry draws a line between two bones when both
+// are valid. Order mirrors a human skeleton so missing bones don't leave the
+// figure visually disconnected (we drop any pair where either end is unknown).
+struct BonePair { uint8_t a, b; };
+static constexpr BonePair kSkeletonPairs[] = {
+    { Unity::BONE_HEAD,       Unity::BONE_NECK   },
+    { Unity::BONE_NECK,       Unity::BONE_CHEST  },
+    { Unity::BONE_CHEST,      Unity::BONE_PELVIS },
+    { Unity::BONE_CHEST,      Unity::BONE_L_SHOULDER },
+    { Unity::BONE_L_SHOULDER, Unity::BONE_L_ELBOW    },
+    { Unity::BONE_L_ELBOW,    Unity::BONE_L_HAND     },
+    { Unity::BONE_CHEST,      Unity::BONE_R_SHOULDER },
+    { Unity::BONE_R_SHOULDER, Unity::BONE_R_ELBOW    },
+    { Unity::BONE_R_ELBOW,    Unity::BONE_R_HAND     },
+    { Unity::BONE_PELVIS,     Unity::BONE_L_THIGH },
+    { Unity::BONE_L_THIGH,    Unity::BONE_L_KNEE  },
+    { Unity::BONE_L_KNEE,     Unity::BONE_L_FOOT  },
+    { Unity::BONE_PELVIS,     Unity::BONE_R_THIGH },
+    { Unity::BONE_R_THIGH,    Unity::BONE_R_KNEE  },
+    { Unity::BONE_R_KNEE,     Unity::BONE_R_FOOT  },
 };
 
 static PawnSlot        s_pawns[MAX_PAWNS];
@@ -141,6 +165,14 @@ static void RefreshFields(int idx) {
     s.team   = Unity::PlayerTeam(s.ptr);
     s.isBot  = Unity::PlayerIsBot(s.ptr);
     s.health = Unity::PlayerHealth(s.ptr);
+    if (!s.hasName) {
+        NSString *nm = Unity::PlayerName(s.ptr);
+        const char *utf8 = nm.UTF8String;
+        if (utf8 && utf8[0] && !(utf8[0] == '?' && utf8[1] == '\0')) {
+            std::snprintf(s.name, sizeof(s.name), "%s", utf8);
+            s.hasName = true;
+        }
+    }
 }
 
 static void IncrementalUpdate(double now) {
@@ -246,12 +278,56 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
             std::snprintf(buf, sizeof(buf), "%s%.0fm", s.isBot ? "[B] " : "", d);
             out.push_back(MakeText(cx, sHead.y + boxH + 2, buf, color));
         }
+        if (Hacks::state.espName && s.hasName && s.name[0]) {
+            // Name sits above the box; if distance is also on, nudge it up
+            // another line so the two don't overlap.
+            float nameY = sHead.y - 16;
+            out.push_back(MakeText(cx, nameY, s.name, color));
+        }
         if (Hacks::state.espLine) {
             out.push_back(MakeLine(screenWpt * 0.5f, screenHpt * 0.9f,
                                     cx, (sFeet.y + sHead.y) * 0.5f, color, 1.4f));
         }
+        if (Hacks::state.espSkeleton) {
+            Unity::Vector3 boneW[Unity::BONE_COUNT];
+            bool           boneOk[Unity::BONE_COUNT];
+            int nBones = Unity::PlayerSkeleton(s.ptr, boneW, boneOk);
+            if (nBones > 0) {
+                // Advance the interpolated bones by the same age we used for
+                // feet/head so the skeleton tracks the body smoothly.
+                Unity::Vector3 boneS[Unity::BONE_COUNT];
+                bool           boneVis[Unity::BONE_COUNT];
+                for (int bi = 0; bi < Unity::BONE_COUNT; ++bi) {
+                    boneVis[bi] = false;
+                    if (!boneOk[bi]) continue;
+                    Unity::Vector3 bw = {
+                        boneW[bi].x + s.feetVel.x * age,
+                        boneW[bi].y + s.feetVel.y * age,
+                        boneW[bi].z + s.feetVel.z * age,
+                    };
+                    Unity::Vector3 bs = UnityToUIKit(Unity::WorldToScreen(bw), screenHpt);
+                    if (bs.z <= 0 || !std::isfinite(bs.x) || !std::isfinite(bs.y)) continue;
+                    boneS[bi] = bs;
+                    boneVis[bi] = true;
+                }
+                for (const auto& pair : kSkeletonPairs) {
+                    if (!boneVis[pair.a] || !boneVis[pair.b]) continue;
+                    out.push_back(MakeLine(boneS[pair.a].x, boneS[pair.a].y,
+                                            boneS[pair.b].x, boneS[pair.b].y,
+                                            color, 1.2f));
+                }
+            }
+        }
         sampleX = cx; sampleY = (sFeet.y + sHead.y) * 0.5f;
         drawn++;
+    }
+
+    if (Hacks::state.espCount && drawn > 0) {
+        const uint32_t countColor = Pack(255, 220, 60, 230);
+        char cbuf[32];
+        std::snprintf(cbuf, sizeof(cbuf), "ENEMIES: %d", drawn);
+        // Top-centered banner; CATextLayer frame is 130 wide so we center it.
+        out.push_back(MakeText(screenWpt * 0.5f, 8.f, cbuf, countColor));
     }
 
     static uint64_t lastLogMs = 0;
