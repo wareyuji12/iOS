@@ -38,45 +38,54 @@ static constexpr const char* kSymIl2CppThreadDetach            = "il2cpp_thread_
 static constexpr const char* kSymIl2CppResolvedMethod          = "il2cpp_resolved_method";
 static constexpr const char* kSymIl2CppResolveIcall            = "il2cpp_resolve_icall";
 
+// CODM uses virtual getters for everything — not raw field offsets.
+// So we store RVAs of the methods and call them as function pointers.
 struct OffsetTable {
-    // --- IL2CPP runtime (0 if il2cpp statically linked and symbols stripped) --
+    // --- Camera (UnityEngine.Camera, methods — call as function pointers) ---
+    uintptr_t Camera_main                    = 0;   // static: () -> Camera*
+    uintptr_t Camera_WorldToScreenPoint      = 0;   // instance: (Camera*, Vector3) -> Vector3
+    uintptr_t Camera_fieldOfView             = 0;
+    uintptr_t Input_GetMousePosition         = 0;
+
+    // --- Pawn / AttackableTarget (virtual getters) ---
+    uintptr_t Pawn_getHealth                 = 0;   // instance: (Pawn*) -> float
+    uintptr_t Pawn_getCamp                   = 0;   // instance: (Pawn*) -> int (team)
+    uintptr_t Pawn_getIsAlive                = 0;   // instance: (Pawn*) -> bool
+    uintptr_t Pawn_isDead                    = 0;   // instance: (Pawn*) -> bool
+    uintptr_t Pawn_getTargetCenterPos        = 0;   // instance: (Pawn*) -> Vector3
+    uintptr_t Pawn_getTargetTopPos           = 0;   // instance: (Pawn*) -> Vector3 (head)
+
+    // --- Pawn list / local (filled when we find the right global) ---
+    uintptr_t Pawn_getLocalPawn              = 0;   // static: () -> Pawn*
+    uintptr_t PawnManager_getAllPawns        = 0;   // iterator source
+    uintptr_t PawnManager_instance_ptr       = 0;   // __data offset to singleton
+
+    // --- Weapon / Aim ---
+    uintptr_t WeaponFire_component           = 0;
+    uintptr_t Weapon_spread                  = 0;
+    uintptr_t Weapon_recoil                  = 0;
+    uintptr_t AimAssist_setAimTarget         = 0;
+    uintptr_t AimAssist_instance             = 0;
+
+    // --- Legacy raw-field names kept for existing Unity.mm until it's rewritten
     uintptr_t il2cpp_init                         = 0;
     uintptr_t il2cpp_resolve_icall                = 0;
     uintptr_t il2cpp_class_from_name              = 0;
     uintptr_t il2cpp_class_get_field_from_name    = 0;
     uintptr_t il2cpp_domain_get_assemblies        = 0;
     uintptr_t il2cpp_assembly_get_image           = 0;
-
-    // --- Camera ---
-    uintptr_t Camera_main                    = 0;
-    uintptr_t Camera_WorldToScreenPoint      = 0;
-    uintptr_t Camera_fieldOfView             = 0;
-    uintptr_t Input_GetMousePosition         = 0;
-
-    // --- PlayerCharacter field offsets (within instance) ---
     uintptr_t PlayerCharacter_class          = 0;
-    uintptr_t PlayerCharacter_position       = 0;   // Vector3
-    uintptr_t PlayerCharacter_health         = 0;   // float
-    uintptr_t PlayerCharacter_team           = 0;   // int32
+    uintptr_t PlayerCharacter_position       = 0;
+    uintptr_t PlayerCharacter_health         = 0;
+    uintptr_t PlayerCharacter_team           = 0;
     uintptr_t PlayerCharacter_name           = 0;
     uintptr_t PlayerCharacter_bones          = 0;
     uintptr_t PlayerCharacter_isLocal        = 0;
     uintptr_t PlayerCharacter_isDead         = 0;
     uintptr_t PlayerCharacter_weapon         = 0;
-
-    // --- PlayerManager (global) ---
-    uintptr_t PlayerManager_instance         = 0;   // static ptr in __data
-    uintptr_t PlayerManager_playerList       = 0;   // offset within instance
+    uintptr_t PlayerManager_instance         = 0;
+    uintptr_t PlayerManager_playerList       = 0;
     uintptr_t PlayerManager_localPlayer      = 0;
-
-    // --- Weapon ---
-    uintptr_t WeaponFire_component           = 0;
-    uintptr_t Weapon_spread                  = 0;
-    uintptr_t Weapon_recoil                  = 0;
-
-    // --- Aim ---
-    uintptr_t AimAssist_setAimTarget         = 0;
-    uintptr_t AimAssist_instance             = 0;
 };
 
 extern OffsetTable table;

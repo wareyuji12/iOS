@@ -12,29 +12,29 @@ namespace Offsets {
 OffsetTable table = {};
 static std::atomic<bool> s_resolved{false};
 
-// ---- Stage A: hardcoded fallback (user fills in from IDA + Il2CppDumper) ----
+// ---- Stage A: hardcoded fallback (from Il2CppDumper dump of CODM 1.6.59) ----
+// RVAs = offset from codm image base (0x100000000). Methods — calling conv
+// is standard IL2CPP C ABI: instance methods take this* as first arg, no
+// hidden arg.
 static void ResolveHardcoded() {
-    // Example once you dump from IDA + Il2CppDumper:
-    //
-    //   table.il2cpp_init                       = 0x01A00000;
-    //   table.il2cpp_class_from_name            = 0x01A04000;
-    //   table.il2cpp_class_get_field_from_name  = 0x01A08000;
-    //
-    //   table.Camera_main                       = 0x01B00000;
-    //   table.Camera_WorldToScreenPoint         = 0x01B00400;
-    //   table.Camera_fieldOfView                = 0x01B00800;
-    //
-    //   table.PlayerManager_instance            = 0x08A00000;  // __data
-    //   table.PlayerManager_playerList          = 0x18;
-    //   table.PlayerManager_localPlayer         = 0x20;
-    //
-    //   table.PlayerCharacter_position          = 0x60;
-    //   table.PlayerCharacter_health            = 0x74;
-    //   table.PlayerCharacter_team              = 0x80;
-    //   table.PlayerCharacter_isLocal           = 0x8C;
-    //   table.PlayerCharacter_isDead            = 0x8D;
-    //   table.PlayerCharacter_bones             = 0xA0;
-    //   table.PlayerCharacter_weapon            = 0xB8;
+    // --- Camera (UnityEngine.Camera, GameBase is where CODM extends it) ---
+    table.Camera_main                = 0x92D4858;  // static Camera.get_main()
+    table.Camera_WorldToScreenPoint  = 0x92D42F8;  // instance (1-arg Vector3)
+
+    // --- Pawn (via AttackableTarget virtual getters) ---
+    table.Pawn_getHealth             = 0x242008C;
+    table.Pawn_getCamp               = 0x2420834;  // team
+    table.Pawn_getIsAlive            = 0x242087C;
+    table.Pawn_isDead                = 0x2420884;  // bool IsDead()
+    table.Pawn_getTargetCenterPos    = 0x2420A34;  // Vector3 body center
+    table.Pawn_getTargetTopPos       = 0x2420AD0;  // Vector3 head
+
+    // --- Local pawn (BRPlayerPawn static, mode-specific but works for MP too) ---
+    table.Pawn_getLocalPawn          = 0x14830C4;
+
+    // TODO once dumped: Pawn list enumeration (need PawnManager singleton)
+    // table.PawnManager_instance_ptr = 0x...;
+    // table.PawnManager_getAllPawns  = 0x...;
 }
 
 // ---- Stage B: runtime pattern scan ----
@@ -152,16 +152,13 @@ void Resolve() {
 bool EspReady() {
     return table.Camera_main
         && table.Camera_WorldToScreenPoint
-        && table.PlayerCharacter_position
-        && table.PlayerCharacter_isDead
-        && table.PlayerManager_instance
-        && table.PlayerManager_playerList;
+        && table.Pawn_getTargetCenterPos
+        && table.Pawn_isDead
+        && table.Pawn_getLocalPawn;
 }
 
 bool AimReady() {
-    return EspReady()
-        && table.PlayerCharacter_bones
-        && table.AimAssist_setAimTarget;
+    return EspReady() && table.Pawn_getTargetTopPos;
 }
 
 } // namespace Offsets
