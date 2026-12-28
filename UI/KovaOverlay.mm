@@ -79,6 +79,13 @@
                 break;
             }
         }
+        // On iOS 13+ a UIWindow without a scene is invisible — don't attach yet.
+        // Retry later; our Tweak.xm wires up SceneDidActivate + ticks that keep
+        // calling boot until a scene is foreground-active.
+        if (!scene) {
+            NSLog(@"[sys][UI] no foreground-active scene yet — defer");
+            return;
+        }
     }
 
     CGRect frame = [UIScreen mainScreen].bounds;
@@ -91,11 +98,13 @@
     _window.windowLevel = UIWindowLevelAlert + 1;
     _window.backgroundColor = UIColor.clearColor;
     _window.userInteractionEnabled = YES;
-    _window.hidden = NO;
 
+    // IMPORTANT: rootViewController MUST be set BEFORE hidden=NO on iOS 13+,
+    // otherwise the window doesn't commit to the display tree.
     KovaOverlayVC *vc = [KovaOverlayVC new];
     vc.view.backgroundColor = UIColor.clearColor;
     _window.rootViewController = vc;
+    _window.hidden = NO;
 
     KovaESPView *esp = [KovaESPView shared];
     esp.frame = vc.view.bounds;
