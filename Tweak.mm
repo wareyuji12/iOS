@@ -8,6 +8,7 @@
 #import "Bypass.h"
 #import "KovaCrashLog.h"
 #import "KovaMachHandler.h"
+#import "ScanNeutralizer.h"
 #import "UI/KovaOverlay.h"
 #import "Game/KovaGameMemory.h"
 #import "Game/Offsets.h"
@@ -104,6 +105,7 @@ static void KovaBringUpUI(const char* src) {
 static void KovaTick(const char* src) {
     NSLog(@"[sys][tick] %s", src);
     KovaApplyPatches();
+    ScanNeutralizer_Retry();
     KovaGM::Init();
     Offsets::Resolve();
     Unity::Init();
@@ -118,6 +120,7 @@ static void KovaInit(void) {
         KovaCrashLog_Install();
         KovaLoadProof();
         KovaApplyPatches();
+        ScanNeutralizer_Install();
 
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ KovaTick("t+0.5s"); });

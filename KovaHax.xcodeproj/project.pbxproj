@@ -13,6 +13,7 @@
 		426F96645B0F72F9254FDE8D /* KovaOverlay.mm in Sources */ = {isa = PBXBuildFile; fileRef = 52C5F79962EFF75E6CF3524F /* KovaOverlay.mm */; };
 		43659F638198049C650BD4C9 /* Unity.mm in Sources */ = {isa = PBXBuildFile; fileRef = F48AA41A7907CD45AA19632C /* Unity.mm */; };
 		454ADACFC46606C48D368480 /* MemoryPatch.mm in Sources */ = {isa = PBXBuildFile; fileRef = 4B6F6A513FA94A5F80378394 /* MemoryPatch.mm */; };
+		49123FE16F597149A03C6D4F /* ScanNeutralizer.mm in Sources */ = {isa = PBXBuildFile; fileRef = FDCA45EB14678D7887D5CFFD /* ScanNeutralizer.mm */; };
 		557F9CF7A2AF22CCAF4232BD /* Aimbot.mm in Sources */ = {isa = PBXBuildFile; fileRef = 2A3389009BBD9956F486EA25 /* Aimbot.mm */; };
 		773675758B43B6FB2A242466 /* KittyUtils.mm in Sources */ = {isa = PBXBuildFile; fileRef = 701349E90E7B496579767442 /* KittyUtils.mm */; };
 		8794A11E1A29019DB39FA01E /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A12F53E7607BB1AF3A1D4CB0 /* UIKit.framework */; };
@@ -54,6 +55,7 @@
 		77E84B472182EF2197D5CB07 /* KovaGameMemory.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KovaGameMemory.h; sourceTree = "<group>"; };
 		7830813BA72CC3CA3AC46C67 /* KovaMachHandler.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = KovaMachHandler.mm; sourceTree = "<group>"; };
 		7BD80A27F62CC7A12BC7BFA7 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
+		813AA3A84D08D205F24AF10D /* ScanNeutralizer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ScanNeutralizer.h; sourceTree = "<group>"; };
 		8B8E929AAF18B1F3EFB07208 /* Hacks.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Hacks.h; sourceTree = "<group>"; };
 		960E0853E550D1CC6D4A6E5C /* KovaESPView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KovaESPView.h; sourceTree = "<group>"; };
 		A07F12817DFA2C7F27E67022 /* KovaGameMemory.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = KovaGameMemory.mm; sourceTree = "<group>"; };
@@ -71,6 +73,7 @@
 		ECE5B41DA0C186AE293893B4 /* CoreText.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreText.framework; path = System/Library/Frameworks/CoreText.framework; sourceTree = SDKROOT; };
 		F48AA41A7907CD45AA19632C /* Unity.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = Unity.mm; sourceTree = "<group>"; };
 		FC2E7C599054452C4B389828 /* KittyMemory.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KittyMemory.h; sourceTree = "<group>"; };
+		FDCA45EB14678D7887D5CFFD /* ScanNeutralizer.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = ScanNeutralizer.mm; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -139,6 +142,8 @@
 				02D1B950B35FE0396EB37B24 /* KovaCrashLog.mm */,
 				41DBD0A40C0B8A43A1DFE30F /* KovaMachHandler.h */,
 				7830813BA72CC3CA3AC46C67 /* KovaMachHandler.mm */,
+				813AA3A84D08D205F24AF10D /* ScanNeutralizer.h */,
+				FDCA45EB14678D7887D5CFFD /* ScanNeutralizer.mm */,
 				C4E6D0B251FF1BBC48ECD7EE /* Tweak.mm */,
 				F1309E6B7CB10DA1542AD1F3 /* Game */,
 				1C7FB9DF8F2957C43112EC35 /* Hacks */,
@@ -264,6 +269,7 @@
 				EC5A84AB34BAB70059390B07 /* KovaSecureContainer.mm in Sources */,
 				454ADACFC46606C48D368480 /* MemoryPatch.mm in Sources */,
 				02B68479369E002E2FF38C0C /* Offsets.mm in Sources */,
+				49123FE16F597149A03C6D4F /* ScanNeutralizer.mm in Sources */,
 				ABB251C9D22199ED1E1E598B /* Tweak.mm in Sources */,
 				43659F638198049C650BD4C9 /* Unity.mm in Sources */,
 			);

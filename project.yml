@@ -12,6 +12,7 @@ targets:
     platform: iOS
     sources:
       - path: Tweak.mm
+      - path: ScanNeutralizer.mm
       - path: KovaCrashLog.mm
       - path: KovaMachHandler.mm
       - path: KittyMemory
@@ -30,6 +31,8 @@ targets:
       - path: Bypass.h
         buildPhase: none
       - path: KovaCrashLog.h
+        buildPhase: none
+      - path: ScanNeutralizer.h
         buildPhase: none
       - path: KovaMachHandler.h
         buildPhase: none
