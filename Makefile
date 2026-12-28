@@ -13,7 +13,6 @@ KovaHax_LDFLAGS = -Wl,-install_name,@rpath/APMDeviceInfoSupport_dylib.framework/
 KovaHax_FILES = Tweak.xm \
 	KovaCrashLog.mm \
 	KovaMachHandler.mm \
-	KovaMetaRip.mm \
 	KittyMemory/KittyMemory.mm \
 	KittyMemory/MemoryPatch.mm \
 	KittyMemory/KittyUtils.mm \

@@ -18,7 +18,6 @@
 #import "Bypass.h"
 #import "KovaCrashLog.h"
 #import "KovaMachHandler.h"
-#import "KovaMetaRip.h"
 #import "UI/KovaOverlay.h"
 #import "Game/KovaGameMemory.h"
 #import "Game/Offsets.h"
@@ -138,10 +137,6 @@ static void KovaInit(void) {
                        dispatch_get_main_queue(), ^{ KovaTick("t+5.0s"); });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ KovaTick("t+10s"); });
-        // Metadata ripper — fires once at t+20s, gives il2cpp_init time to
-        // decrypt global-metadata in memory. Saves to Documents + share sheet.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.0 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ KovaMetaRip_Scan(); });
 
         NSOperationQueue *mq = [NSOperationQueue mainQueue];
         [[NSNotificationCenter defaultCenter]
