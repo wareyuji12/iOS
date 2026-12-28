@@ -113,6 +113,20 @@ bool Ready() {
     return true;
 }
 
+// Cached MatchGame — refreshed each InMatch() call. Null = not in a match.
+static void* s_lastMatchGame = nullptr;
+
+bool InMatch() {
+    if (!Ready()) { s_lastMatchGame = nullptr; return false; }
+    void* fn = Fn(Offsets::table.GamePlay_get_MatchGame);
+    if (!fn) { s_lastMatchGame = nullptr; return false; }
+    void* g = ((StaticGetObj_t)fn)(nullptr);
+    s_lastMatchGame = SanePointer(g) ? g : nullptr;
+    return s_lastMatchGame != nullptr;
+}
+
+void* MatchGamePtr() { return s_lastMatchGame; }
+
 void* FindClass(const char*, const char*, const char*) { return nullptr; }
 int32_t FieldOffset(void*, const char*) { return -1; }
 
@@ -246,12 +260,9 @@ NSString* PlayerName(void* /*player*/) { return @"?"; }
 int EnumerateOtherPlayers(void** outPlayers, int capacity) {
     if (!outPlayers || capacity <= 0 || !Ready()) return 0;
 
-    void* pMG = Fn(Offsets::table.GamePlay_get_MatchGame);
-    if (!pMG) return 0;
-    void* game = ((StaticGetObj_t)pMG)(nullptr);
+    void* game = s_lastMatchGame;
     if (!SanePointer(game)) {
-        NoteFailure();
-        ThrottleLog("enum", @"MatchGame=null");
+        // Lobby / menu — no match live. Silent return, no backoff, no log spam.
         return 0;
     }
 

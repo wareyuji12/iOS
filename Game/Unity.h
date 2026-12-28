@@ -25,6 +25,14 @@ bool Ready();
 // code on — e.g., CADisplayLink's main thread. Idempotent per-thread.
 void ThreadAttach();
 
+// True only when MatchGame is non-null (= we're in an actual match, not
+// in menu/lobby). Checked each tick; no IL2CPP spam before this flips.
+bool InMatch();
+
+// Opaque — returns the raw pointer to the MatchGame singleton (or null).
+// Used by ESP for logging the live match base.
+void* MatchGamePtr();
+
 // ---- IL2CPP class / field lookup helpers ----
 // Returns a class handle (void* to Il2CppClass) or NULL if not found.
 void* FindClass(const char* assemblyName, const char* nameSpace, const char* className);
