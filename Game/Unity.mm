@@ -115,17 +115,8 @@ bool Ready() {
 
 // Cached MatchGame — refreshed each InMatch() call. Null = not in a match.
 static void* s_lastMatchGame = nullptr;
-
-bool InMatch() {
-    if (!Ready()) { s_lastMatchGame = nullptr; return false; }
-    void* fn = Fn(Offsets::table.GamePlay_get_MatchGame);
-    if (!fn) { s_lastMatchGame = nullptr; return false; }
-    void* g = ((StaticGetObj_t)fn)(nullptr);
-    s_lastMatchGame = SanePointer(g) ? g : nullptr;
-    return s_lastMatchGame != nullptr;
-}
-
 void* MatchGamePtr() { return s_lastMatchGame; }
+// InMatch() is defined BELOW Fn/SanePointer (after SafeRead helpers).
 
 void* FindClass(const char*, const char*, const char*) { return nullptr; }
 int32_t FieldOffset(void*, const char*) { return -1; }
@@ -148,6 +139,16 @@ static inline T SafeRead(void* obj, uintptr_t off, T fallback = T{}) {
     T out{};
     if (!KovaGM::ReadBytes((uintptr_t)obj + off, &out, sizeof(T))) return fallback;
     return out;
+}
+
+// InMatch — refresh MatchGame cache (defined here where Fn+SanePointer exist)
+bool InMatch() {
+    if (!Ready()) { s_lastMatchGame = nullptr; return false; }
+    void* fn = Fn(Offsets::table.GamePlay_get_MatchGame);
+    if (!fn) { s_lastMatchGame = nullptr; return false; }
+    void* g = ((StaticGetObj_t)fn)(nullptr);
+    s_lastMatchGame = SanePointer(g) ? g : nullptr;
+    return s_lastMatchGame != nullptr;
 }
 
 static inline void NoteSuccess() { s_failStreak.store(0); }
