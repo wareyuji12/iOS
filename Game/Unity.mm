@@ -2,6 +2,7 @@
 #include "Offsets.h"
 #include "KovaGameMemory.h"
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 #import <dlfcn.h>
 #include <cstring>
 #include <cmath>
@@ -14,11 +15,26 @@ typedef void* Il2CppMethodInfo;
 
 typedef void*    (*StaticGetObj_t)(Il2CppMethodInfo*);
 typedef void*    (*InstGetObj_t)(void*, Il2CppMethodInfo*);
+typedef int32_t  (*InstGetI32_t)(void*, Il2CppMethodInfo*);
 typedef uint32_t (*InstGetU32_t)(void*, Il2CppMethodInfo*);
 typedef bool     (*InstGetBool_t)(void*, Il2CppMethodInfo*);
 typedef Vector3  (*InstGetVec3_t)(void*, Il2CppMethodInfo*);
 typedef Vector3  (*W2S_direct_t)(void*, Vector3, Il2CppMethodInfo*);
 typedef void     (*W2S_internal_t)(void*, Vector3*, bool, Vector3*, Il2CppMethodInfo*);
+
+static std::atomic<float> s_uiW{0.f};
+static std::atomic<float> s_uiH{0.f};
+static std::atomic<float> s_uiScale{0.f};
+
+static void RefreshScreenMetrics() {
+    if ([NSThread isMainThread]) {
+        UIScreen *scr = [UIScreen mainScreen];
+        CGSize sz = scr.bounds.size;
+        s_uiW.store((float)sz.width, std::memory_order_relaxed);
+        s_uiH.store((float)sz.height, std::memory_order_relaxed);
+        s_uiScale.store((float)scr.scale, std::memory_order_relaxed);
+    }
+}
 
 static std::atomic<bool> s_initCalled{false};
 static std::atomic<bool> s_ready{false};
@@ -73,6 +89,7 @@ void ThreadAttach() {
 }
 
 bool Init() {
+    RefreshScreenMetrics();
     if (s_initCalled.load()) return s_ready.load();
     s_initCalled.store(true);
     KovaGM::Init();
@@ -87,6 +104,7 @@ bool Init() {
 }
 
 bool Ready() {
+    if (!s_initCalled.load()) Init();
     if (!s_ready.load() || KovaGM::CodmBase() == 0) return false;
     if (NowMs() - s_startTime < 15000ull) return false;
     if (NowMs() < s_backoffUntil.load()) return false;
@@ -117,6 +135,13 @@ static inline T SafeRead(void* obj, uintptr_t off, T fallback = T{}) {
     return out;
 }
 
+static inline bool SaneUnityObject(void* obj) {
+    if (!SanePointer(obj)) return false;
+    void* klass  = SafeRead<void*>(obj, 0);
+    void* cached = SafeRead<void*>(obj, 0x10); // UnityEngine.Object.m_CachedPtr
+    return SanePointer(klass) && cached != nullptr;
+}
+
 bool InMatch() {
     if (!Ready()) { s_lastMatchGame = nullptr; return false; }
     void* fn = Fn(Offsets::table.GamePlay_get_MatchGame);
@@ -139,11 +164,12 @@ static inline void NoteFailure() {
 Vector3 WorldToScreen(Vector3 world) {
     Vector3 sentinel{0, 0, -1};
     if (!Ready()) return sentinel;
+    RefreshScreenMetrics();
 
     void* pMain = Fn(Offsets::table.Camera_get_main);
     if (!pMain) return sentinel;
     void* cam = ((StaticGetObj_t)pMain)(nullptr);
-    if (!SanePointer(cam)) { NoteFailure(); return sentinel; }
+    if (!SaneUnityObject(cam)) { NoteFailure(); return sentinel; }
 
     Vector3 out{};
     if (s_preferInternalW2S.load() && Offsets::table.Camera_INTERNAL_W2S) {
@@ -163,6 +189,28 @@ Vector3 WorldToScreen(Vector3 world) {
         }
         return sentinel;
     }
+
+    int32_t camW = 0, camH = 0;
+    if (Offsets::table.Camera_get_pixelWidth && Offsets::table.Camera_get_pixelHeight) {
+        void* pW = Fn(Offsets::table.Camera_get_pixelWidth);
+        void* pH = Fn(Offsets::table.Camera_get_pixelHeight);
+        if (pW && pH) {
+            camW = ((InstGetI32_t)pW)(cam, nullptr);
+            camH = ((InstGetI32_t)pH)(cam, nullptr);
+        }
+    }
+
+    float uiW = s_uiW.load(std::memory_order_relaxed);
+    float uiH = s_uiH.load(std::memory_order_relaxed);
+    float uiScale = s_uiScale.load(std::memory_order_relaxed);
+    if (camW > 0 && camH > 0 && uiW > 0.f && uiH > 0.f) {
+        out.x *= (uiW / (float)camW);
+        out.y *= (uiH / (float)camH);
+    } else if (uiScale > 0.f) {
+        out.x /= uiScale;
+        out.y /= uiScale;
+    }
+
     NoteSuccess();
     return out;
 }
@@ -172,26 +220,32 @@ void* LocalPlayer() {
     void* fn = Fn(Offsets::table.GamePlay_get_LocalPawn);
     if (!fn) return nullptr;
     void* p = ((StaticGetObj_t)fn)(nullptr);
-    return SanePointer(p) ? p : nullptr;
+    return SaneUnityObject(p) ? p : nullptr;
 }
 
 int32_t LocalTeam() { return PlayerTeam(LocalPlayer()); }
 
 Vector3 PlayerPosition(void* player) {
-    if (!Ready() || !SanePointer(player)) return {0, 0, 0};
+    if (!Ready() || !SaneUnityObject(player)) return {0, 0, 0};
     void* pGetT = Fn(Offsets::table.Component_get_transform);
     void* pGetP = Fn(Offsets::table.Transform_get_position);
     if (!pGetT || !pGetP) return {0, 0, 0};
     void* t = ((InstGetObj_t)pGetT)(player, nullptr);
-    if (!SanePointer(t)) return {0, 0, 0};
+    if (!SaneUnityObject(t)) return {0, 0, 0};
     return ((InstGetVec3_t)pGetP)(t, nullptr);
 }
 
 Vector3 PlayerHeadPosition(void* player) {
-    if (!Ready() || !SanePointer(player)) return {0, 0, 0};
+    if (!Ready() || !SaneUnityObject(player)) return {0, 0, 0};
     void* fn = Fn(Offsets::table.Pawn_get_HeadPosition);
     if (!fn) return PlayerPosition(player);
-    return ((InstGetVec3_t)fn)(player, nullptr);
+    Vector3 head = ((InstGetVec3_t)fn)(player, nullptr);
+    if (!std::isfinite(head.x) || !std::isfinite(head.y) || !std::isfinite(head.z) ||
+        (head.x == 0.f && head.y == 0.f && head.z == 0.f)) {
+        Vector3 pos = PlayerPosition(player);
+        return {pos.x, pos.y + 1.6f, pos.z};
+    }
+    return head;
 }
 
 float PlayerHealth(void* player) {
@@ -200,8 +254,15 @@ float PlayerHealth(void* player) {
     return SafeRead<float>(info, Offsets::table.ATI_m_Health);
 }
 
+float PlayerMaxHealth(void* player) {
+    if (!SanePointer(player)) return 100.f;
+    void* info = SafeRead<void*>(player, Offsets::table.AT_m_AttackableInfo);
+    float mh = SafeRead<float>(info, Offsets::table.ATI_m_MaxHealth, 100.f);
+    return mh > 0.f ? mh : 100.f;
+}
+
 int32_t PlayerTeam(void* player) {
-    if (!Ready() || !SanePointer(player)) return -1;
+    if (!Ready() || !SaneUnityObject(player)) return -1;
     void* fn = Fn(Offsets::table.Pawn_get_TeamId);
     if (!fn) return -1;
     return (int32_t)((InstGetU32_t)fn)(player, nullptr);
@@ -222,7 +283,21 @@ bool PlayerIsLocal(void* player) {
     return lp && lp == player;
 }
 
-NSString* PlayerName(void* ) { return @"?"; }
+NSString* PlayerName(void* player) {
+    if (!Ready() || !SaneUnityObject(player)) return @"?";
+    void* fn = Fn(Offsets::table.Pawn_get_PlayerName);
+    if (!fn) return @"?";
+    void* strObj = ((InstGetObj_t)fn)(player, nullptr);
+    if (!SanePointer(strObj)) return @"?";
+    int32_t len = SafeRead<int32_t>(strObj, 0x10, 0);
+    if (len <= 0 || len > 64) return @"?";
+    char16_t buf[65] = {};
+    if (!KovaGM::ReadBytes((uintptr_t)strObj + 0x14, buf, (size_t)len * sizeof(char16_t))) {
+        return @"?";
+    }
+    NSString *s = [[NSString alloc] initWithCharacters:(const unichar*)buf length:(NSUInteger)len];
+    return (s && s.length > 0) ? s : @"?";
+}
 
 int EnumerateOtherPlayers(void** outPlayers, int capacity) {
     if (!outPlayers || capacity <= 0 || !Ready()) return 0;
@@ -253,7 +328,7 @@ int EnumerateOtherPlayers(void** outPlayers, int capacity) {
             uintptr_t slot = (uintptr_t)items + Offsets::table.Array_data_offset
                                + i * sizeof(void*);
             void* p = SafeRead<void*>((void*)slot, 0);
-            if (SanePointer(p)) outPlayers[n++] = p;
+            if (SaneUnityObject(p)) outPlayers[n++] = p;
         }
         if (n > 0) { NoteSuccess(); return n; }
     }

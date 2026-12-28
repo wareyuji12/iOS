@@ -11,6 +11,7 @@
 #import "UI/KovaOverlay.h"
 #import "Game/KovaGameMemory.h"
 #import "Game/Offsets.h"
+#import "Game/Unity.h"
 
 #ifndef KOVA_SAFE_MODE
 #define KOVA_SAFE_MODE 0
@@ -105,6 +106,7 @@ static void KovaTick(const char* src) {
     KovaApplyPatches();
     KovaGM::Init();
     Offsets::Resolve();
+    Unity::Init();
     KovaBringUpUI(src);
 }
 

@@ -16,8 +16,10 @@ struct KovaVec2 { float x, y; };
 @property (nonatomic, strong) NSArray<UIColor*>      *espColors;
 @property (nonatomic, strong) NSMutableArray<CATextLayer*>  *textPool;
 @property (nonatomic, strong) NSMutableArray<CAShapeLayer*> *healthPool;
+@property (nonatomic, strong) NSMutableArray<CAShapeLayer*> *strokePool;
 @property (nonatomic, assign) int textUsed;
 @property (nonatomic, assign) int healthUsed;
+@property (nonatomic, assign) int strokeUsed;
 @property (nonatomic, strong) UIFont *labelFont;
 @property (nonatomic, strong) NSDictionary *labelAttributes;
 @property (nonatomic, strong) CADisplayLink *displayLink;
@@ -78,8 +80,10 @@ struct KovaVec2 { float x, y; };
 
     _textPool   = [NSMutableArray array];
     _healthPool = [NSMutableArray array];
+    _strokePool = [NSMutableArray array];
     _textUsed = 0;
     _healthUsed = 0;
+    _strokeUsed = 0;
 
     _labelFont = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightMedium];
     _labelAttributes = @{
@@ -156,9 +160,26 @@ static inline void KovaDraw_Circle(CGMutablePathRef path, float cx, float cy, fl
     return l;
 }
 
+- (CAShapeLayer*)grabStroke {
+    CAShapeLayer *l = nil;
+    if (_strokeUsed < (int)_strokePool.count) {
+        l = _strokePool[_strokeUsed];
+        l.hidden = NO;
+    } else {
+        l = [CAShapeLayer layer];
+        l.fillColor = UIColor.clearColor.CGColor;
+        l.lineJoin  = kCALineJoinRound;
+        [self.layer addSublayer:l];
+        [_strokePool addObject:l];
+    }
+    _strokeUsed++;
+    return l;
+}
+
 - (void)parkRestOfPools {
     for (int i = _textUsed;   i < (int)_textPool.count;   i++) _textPool[i].hidden = YES;
     for (int i = _healthUsed; i < (int)_healthPool.count; i++) _healthPool[i].hidden = YES;
+    for (int i = _strokeUsed; i < (int)_strokePool.count; i++) _strokePool[i].hidden = YES;
 }
 
 static inline UIColor* UnpackColor(uint32_t rgba) {
@@ -169,6 +190,22 @@ static inline UIColor* UnpackColor(uint32_t rgba) {
     return [UIColor colorWithRed:r green:g blue:b alpha:a];
 }
 
+struct StrokeBatch {
+    uint32_t rgba;
+    float thickness;
+    CGMutablePathRef path;
+};
+
+static CGMutablePathRef GetStrokeBatchPath(std::vector<StrokeBatch>& batches,
+                                           uint32_t rgba, float thickness) {
+    for (auto& b : batches) {
+        if (b.rgba == rgba && b.thickness == thickness) return b.path;
+    }
+    CGMutablePathRef p = CGPathCreateMutable();
+    batches.push_back({rgba, thickness, p});
+    return p;
+}
+
 - (void)tick {
     const CGSize sz = self.bounds.size;
     if (sz.width <= 0 || sz.height <= 0) return;
@@ -177,14 +214,14 @@ static inline UIColor* UnpackColor(uint32_t rgba) {
     if (!anyActive) {
         if (_shapeLayer.path) _shapeLayer.path = nil;
         if (!_fovLayer.hidden) _fovLayer.hidden = YES;
+        _textUsed = 0; _healthUsed = 0; _strokeUsed = 0;
         [self parkRestOfPools];
-        _textUsed = 0; _healthUsed = 0;
         return;
     }
 
     static CFTimeInterval lastEnum = 0;
     CFTimeInterval now = CACurrentMediaTime();
-    if (now - lastEnum < 0.1) {
+    if (now - lastEnum < 0.033) {
         if (Hacks::state.aimbot) Aimbot::Tick((float)sz.width, (float)sz.height);
         return;
     }
@@ -199,20 +236,23 @@ static inline UIColor* UnpackColor(uint32_t rgba) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
 
-    CGMutablePathRef strokePath = CGPathCreateMutable();
+    std::vector<StrokeBatch> batches;
     CGMutablePathRef circlePath = CGPathCreateMutable();
     _textUsed   = 0;
     _healthUsed = 0;
+    _strokeUsed = 0;
 
     for (auto const& p : _prims) {
         switch (p.kind) {
             case ESP::PRIM_BOX: {
+                CGMutablePathRef sp = GetStrokeBatchPath(batches, p.rgba, p.thickness > 0 ? p.thickness : 2.0f);
                 KovaVec2 center = { p.x + p.w * 0.5f, p.y };
                 KovaVec2 size   = { p.w, p.h };
-                KovaDraw_Box(strokePath, center, size, 1 );
+                KovaDraw_Box(sp, center, size, 1);
             } break;
             case ESP::PRIM_LINE: {
-                KovaDraw_Line(strokePath, {p.x, p.y}, {p.w, p.h});
+                CGMutablePathRef sp = GetStrokeBatchPath(batches, p.rgba, p.thickness > 0 ? p.thickness : 1.4f);
+                KovaDraw_Line(sp, {p.x, p.y}, {p.w, p.h});
             } break;
             case ESP::PRIM_RECTFILL: {
                 CAShapeLayer *l = [self grabHealth];
@@ -224,16 +264,21 @@ static inline UIColor* UnpackColor(uint32_t rgba) {
             } break;
             case ESP::PRIM_TEXT: {
                 CATextLayer *t = [self grabText];
-                t.string = [NSString stringWithUTF8String:p.text];
+                t.string = [NSString stringWithUTF8String:p.text] ?: @"";
                 t.foregroundColor = UnpackColor(p.rgba).CGColor;
-                CGFloat w = 70, h = 14;
+                CGFloat w = 110, h = 14;
                 t.frame = CGRectMake(p.x - w * 0.5, p.y, w, h);
             } break;
         }
     }
 
-    _shapeLayer.path = strokePath;
-    CGPathRelease(strokePath);
+    for (auto& b : batches) {
+        CAShapeLayer *l = [self grabStroke];
+        l.strokeColor = UnpackColor(b.rgba).CGColor;
+        l.lineWidth   = b.thickness;
+        l.path        = b.path;
+        CGPathRelease(b.path);
+    }
 
     if (Aimbot::FovVisible()) {
         float r = Aimbot::FovRadius();

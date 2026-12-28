@@ -28,6 +28,7 @@ int EnumerateOtherPlayers(void** outPlayers, int capacity);
 Vector3  PlayerPosition(void* player);
 Vector3  PlayerHeadPosition(void* player);
 float    PlayerHealth(void* player);
+float    PlayerMaxHealth(void* player);
 int32_t  PlayerTeam(void* player);
 bool     PlayerIsDead(void* player);
 bool     PlayerIsLocal(void* player);

@@ -65,8 +65,8 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
     int localTeam = local ? Unity::PlayerTeam(local) : -1;
     Unity::Vector3 localPos = local ? Unity::PlayerPosition(local) : (Unity::Vector3){0,0,0};
 
-    void* list[64] = {};
-    int rawCount = Unity::EnumerateOtherPlayers(list, 64);
+    void* list[128] = {};
+    int rawCount = Unity::EnumerateOtherPlayers(list, 128);
     if (rawCount <= 0) { s_skipReason = "no enemies in list"; return; }
 
     const float maxDist = s_maxDist;
@@ -76,73 +76,87 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
     const uint32_t debugCyan = Pack( 40, 200, 230, 200);
     const uint32_t healthBg  = Pack(  0,   0,   0, 160);
 
-    const bool userDebug = Hacks::state.espDebugAll;
+    const bool debugPass = Hacks::state.espDebugAll;
     int drawn = 0;
+    int enemyCount = 0;
     float sampleX = 0, sampleY = 0;
 
-    for (int pass = 0; pass < 2; pass++) {
-        const bool debugPass = userDebug || (pass == 1);
+    for (int i = 0; i < rawCount; i++) {
+        void* p = list[i];
+        if (!p) continue;
+        if (p == local && !debugPass) continue;
+        if (!debugPass && Unity::PlayerIsDead(p)) continue;
 
-        for (int i = 0; i < rawCount; i++) {
-            void* p = list[i];
-            if (!p) continue;
-            if (p == local && !debugPass) continue;
-            if (!debugPass && Unity::PlayerIsDead(p)) continue;
+        bool isBot = Unity::PlayerIsBot(p);
+        int team = Unity::PlayerTeam(p);
+        if (!debugPass && !isBot && team == localTeam) continue;
 
-            bool isBot = Unity::PlayerIsBot(p);
-            int team = Unity::PlayerTeam(p);
-            if (!debugPass && !isBot && team == localTeam) continue;
+        enemyCount++;
 
-            Unity::Vector3 feetW = Unity::PlayerPosition(p);
-            Unity::Vector3 headW = Unity::PlayerHeadPosition(p);
-            float d2 = Dist2(localPos.x, localPos.y, localPos.z, feetW.x, feetW.y, feetW.z);
-            if (!debugPass && d2 > maxDist2) continue;
+        Unity::Vector3 feetW = Unity::PlayerPosition(p);
+        Unity::Vector3 headW = Unity::PlayerHeadPosition(p);
+        float d2 = Dist2(localPos.x, localPos.y, localPos.z, feetW.x, feetW.y, feetW.z);
+        if (!debugPass && d2 > maxDist2) continue;
 
-            Unity::Vector3 sFeet = UnityToUIKit(Unity::WorldToScreen(feetW), screenHpt);
-            Unity::Vector3 sHead = UnityToUIKit(Unity::WorldToScreen(headW), screenHpt);
-            if (sFeet.z <= 0 || sHead.z <= 0) continue;
-            if (!std::isfinite(sFeet.x) || !std::isfinite(sHead.x)) continue;
-            if (sFeet.x < 0 || sFeet.x > screenWpt) continue;
-            if (sHead.y > screenHpt || sFeet.y < 0) continue;
+        Unity::Vector3 sFeet = UnityToUIKit(Unity::WorldToScreen(feetW), screenHpt);
+        Unity::Vector3 sHead = UnityToUIKit(Unity::WorldToScreen(headW), screenHpt);
+        if (sFeet.z <= 0 || sHead.z <= 0) continue;
+        if (!std::isfinite(sFeet.x) || !std::isfinite(sFeet.y) ||
+            !std::isfinite(sHead.x) || !std::isfinite(sHead.y)) continue;
 
-            float boxH = fabsf(sHead.y - sFeet.y);
-            if (boxH < 2.f) continue;
-            float boxW = boxH * 0.4f;
-            float cx = (sFeet.x + sHead.x) * 0.5f;
+        float topY = std::min(sHead.y, sFeet.y);
+        float botY = std::max(sHead.y, sFeet.y);
+        float boxH = botY - topY;
+        if (boxH < 2.f) continue;
+        float boxW = boxH * 0.4f;
+        float cx = (sFeet.x + sHead.x) * 0.5f;
 
-            uint32_t color = debugPass && pass == 1 ? debugCyan : (isBot ? botGreen : playerRed);
+        if (cx + boxW * 0.5f < 0 || cx - boxW * 0.5f > screenWpt) continue;
+        if (topY > screenHpt || botY < 0) continue;
 
-            if (Hacks::state.espBox || debugPass) {
-                out.push_back(MakeBox(cx - boxW * 0.5f, sHead.y, boxW, boxH, color, 2.0f));
-            }
+        uint32_t color = debugPass ? debugCyan : (isBot ? botGreen : playerRed);
 
-            if (Hacks::state.espHealth && !debugPass) {
-                float hp = std::max(0.f, std::min(1.f, Unity::PlayerHealth(p) / 100.f));
-                out.push_back(MakeFill(cx - boxW * 0.5f - 6, sHead.y, 4, boxH, healthBg));
-                uint32_t hpc = Pack((uint8_t)(230 * (1.f - hp)),
-                                     (uint8_t)(220 * hp), 20, 220);
-                out.push_back(MakeFill(cx - boxW * 0.5f - 6,
-                                       sHead.y + boxH * (1.f - hp),
-                                       4, boxH * hp, hpc));
-            }
-
-            if (Hacks::state.espDistance && !debugPass) {
-                char buf[32];
-                std::snprintf(buf, sizeof(buf), "%s%.0fm",
-                              isBot ? "[B] " : "", std::sqrt(d2));
-                out.push_back(MakeText(cx, sHead.y + boxH + 2, buf, color));
-            }
-
-            if (Hacks::state.espLine && !debugPass) {
-                out.push_back(MakeLine(screenWpt * 0.5f, screenHpt * 0.9f,
-                                        cx, (sFeet.y + sHead.y) * 0.5f, color, 1.4f));
-            }
-
-            sampleX = cx; sampleY = (sFeet.y + sHead.y) * 0.5f;
-            drawn++;
+        if (Hacks::state.espBox || debugPass) {
+            out.push_back(MakeBox(cx - boxW * 0.5f, topY, boxW, boxH, color, 2.0f));
         }
 
-        if (drawn > 0 || userDebug) break;
+        if (Hacks::state.espHealth && !debugPass) {
+            float maxHp = Unity::PlayerMaxHealth(p);
+            if (maxHp <= 0.f) maxHp = 100.f;
+            float hp = std::max(0.f, std::min(1.f, Unity::PlayerHealth(p) / maxHp));
+            out.push_back(MakeFill(cx - boxW * 0.5f - 6, topY, 4, boxH, healthBg));
+            uint32_t hpc = Pack((uint8_t)(230 * (1.f - hp)),
+                                 (uint8_t)(220 * hp), 20, 220);
+            out.push_back(MakeFill(cx - boxW * 0.5f - 6,
+                                   topY + boxH * (1.f - hp),
+                                   4, boxH * hp, hpc));
+        }
+
+        if (Hacks::state.espName && !debugPass) {
+            NSString *name = Unity::PlayerName(p);
+            out.push_back(MakeText(cx, topY - 14, name ? name.UTF8String : "?", color));
+        }
+
+        if (Hacks::state.espDistance && !debugPass) {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%s%.0fm",
+                          isBot ? "[B] " : "", std::sqrt(d2));
+            out.push_back(MakeText(cx, botY + 2, buf, color));
+        }
+
+        if (Hacks::state.espLine && !debugPass) {
+            out.push_back(MakeLine(screenWpt * 0.5f, screenHpt * 0.9f,
+                                    cx, (topY + botY) * 0.5f, color, 1.4f));
+        }
+
+        sampleX = cx; sampleY = (topY + botY) * 0.5f;
+        drawn++;
+    }
+
+    if (Hacks::state.espCount) {
+        char cbuf[32];
+        std::snprintf(cbuf, sizeof(cbuf), "Enemies: %d", enemyCount);
+        out.push_back(MakeText(screenWpt * 0.5f, 24.f, cbuf, Pack(255, 255, 255, 240)));
     }
 
     static uint64_t lastLogMs = 0;

@@ -1,6 +1,10 @@
 #import "KovaMenu.h"
 #import <QuartzCore/QuartzCore.h>
 #include "../Hacks/Hacks.h"
+#include "../Game/Offsets.h"
+#include "../Game/KovaGameMemory.h"
+#include "../Game/Unity.h"
+#include "../Game/ESP.h"
 
 typedef NS_ENUM(NSInteger, KovaTab) {
     KovaTabESP    = 0,
@@ -325,13 +329,23 @@ typedef NS_ENUM(NSInteger, KovaTab) {
 
         case KovaTabMemory: {
             [self buildSection:@"Memory diagnostics" inParent:_content atY:y]; y += 20;
-            UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(12, y, _content.bounds.size.width - 24, 100)];
+            UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(12, y, _content.bounds.size.width - 24, 120)];
             note.numberOfLines = 0;
-            note.textColor = [UIColor colorWithWhite:1 alpha:0.6];
-            note.font = [UIFont systemFontOfSize:12];
-            note.text = @"Offsets: unresolved\nAnogs mapped: see console\nvm_read: ready\nvm_write: ready";
+            note.textColor = [UIColor colorWithWhite:1 alpha:0.75];
+            note.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
+            note.text = [NSString stringWithFormat:
+                @"codm base: 0x%lx\n"
+                @"Offsets (ESP): %@\n"
+                @"Unity ready: %@\n"
+                @"In match: %@\n"
+                @"ESP status: %s",
+                (unsigned long)KovaGM::CodmBase(),
+                Offsets::EspReady() ? @"resolved" : @"unresolved",
+                Unity::Ready() ? @"yes" : @"no",
+                Unity::InMatch() ? @"yes" : @"no",
+                ESP::LastSkipReason()];
             [_content addSubview:note];
-            y += 108;
+            y += 128;
         } break;
 
         case KovaTabMisc: {
@@ -362,7 +376,7 @@ typedef NS_ENUM(NSInteger, KovaTab) {
 }
 
 - (void)toggle { if (_isOpen) [self hide]; else [self show]; }
-- (void)show   { _isOpen = YES; self.hidden = NO; [_menuView.superview bringSubviewToFront:_menuView]; }
+- (void)show   { _isOpen = YES; if (_activeTabIndex == KovaTabMemory) [self rebuildActivePage]; self.hidden = NO; [_menuView.superview bringSubviewToFront:_menuView]; }
 - (void)hide   { _isOpen = NO; self.hidden = YES; }
 
 @end
