@@ -6,8 +6,21 @@
 #include "../Game/Aimbot.h"
 #include "../Game/Unity.h"
 #include "../Hacks/Hacks.h"
+#include <atomic>
+#include <os/lock.h>
 
 struct KovaVec2 { float x, y; };
+
+struct StrokeBatch {
+    uint32_t rgba;
+    float thickness;
+    CGMutablePathRef path;
+};
+
+struct FillBatch {
+    uint32_t rgba;
+    CGMutablePathRef path;
+};
 
 @interface KovaESPView ()
 @property (nonatomic, strong) CAShapeLayer *fovLayer;
@@ -25,6 +38,14 @@ struct KovaVec2 { float x, y; };
 
 @implementation KovaESPView {
     std::vector<ESP::Prim> _prims;
+    std::vector<ESP::Prim> _pendingPrims;
+    os_unfair_lock _primLock;
+    dispatch_queue_t _collectQueue;
+    std::atomic<bool> _collectBusy;
+    std::atomic<float> _screenW;
+    std::atomic<float> _screenH;
+    std::vector<StrokeBatch> _strokeBatches;
+    std::vector<FillBatch> _fillBatches;
 }
 
 + (instancetype)shared {
@@ -57,6 +78,12 @@ struct KovaVec2 { float x, y; };
     _strokeUsed = 0;
 
     _labelFont = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightMedium];
+
+    _primLock = OS_UNFAIR_LOCK_INIT;
+    _collectQueue = dispatch_queue_create("com.kova.esp.collect", DISPATCH_QUEUE_SERIAL);
+    _collectBusy = false;
+    _screenW = 0.f;
+    _screenH = 0.f;
 
     [self setupWatermark];
     return self;
@@ -150,6 +177,10 @@ struct KovaVec2 { float x, y; };
 - (void)stop {
     [_displayLink invalidate];
     _displayLink = nil;
+    for (auto& b : _strokeBatches) if (b.path) CGPathRelease(b.path);
+    for (auto& b : _fillBatches) if (b.path) CGPathRelease(b.path);
+    _strokeBatches.clear();
+    _fillBatches.clear();
     ESP::StopSnapshot();
 }
 
@@ -239,17 +270,6 @@ static inline UIColor* UnpackColor(uint32_t rgba) {
     return [UIColor colorWithRed:r green:g blue:b alpha:a];
 }
 
-struct StrokeBatch {
-    uint32_t rgba;
-    float thickness;
-    CGMutablePathRef path;
-};
-
-struct FillBatch {
-    uint32_t rgba;
-    CGMutablePathRef path;
-};
-
 static CGMutablePathRef GetStrokeBatchPath(std::vector<StrokeBatch>& batches,
                                            uint32_t rgba, float thickness) {
     for (auto& b : batches) {
@@ -273,13 +293,17 @@ static CGMutablePathRef GetFillBatchPath(std::vector<FillBatch>& batches, uint32
     const CGSize sz = self.bounds.size;
     if (sz.width <= 0 || sz.height <= 0) return;
 
+    _screenW.store((float)sz.width, std::memory_order_relaxed);
+    _screenH.store((float)sz.height, std::memory_order_relaxed);
+
     const bool showWm = Hacks::state.watermark;
     if (_watermarkView && _watermarkView.hidden == showWm) {
         _watermarkView.hidden = !showWm;
     }
 
-    const bool anyActive = Hacks::state.esp || Hacks::state.aimbot;
-    if (!anyActive) {
+    const bool espOn = Hacks::state.esp;
+    const bool aimOn = Hacks::state.aimbot;
+    if (!espOn && !aimOn) {
         if (!_fovLayer.hidden) _fovLayer.hidden = YES;
         if (_textUsed || _fillUsed || _strokeUsed) {
             _textUsed = 0; _fillUsed = 0; _strokeUsed = 0;
@@ -291,23 +315,42 @@ static CGMutablePathRef GetFillBatchPath(std::vector<FillBatch>& batches, uint32
         return;
     }
 
-    Unity::ThreadAttach();
+    if (espOn) {
+        os_unfair_lock_lock(&_primLock);
+        _prims.swap(_pendingPrims);
+        os_unfair_lock_unlock(&_primLock);
 
-    if (Hacks::state.esp) {
-        ESP::Collect(_prims, (float)sz.width, (float)sz.height);
+        if (!_collectBusy.exchange(true)) {
+            dispatch_async(_collectQueue, ^{
+                float w = self->_screenW.load(std::memory_order_relaxed);
+                float h = self->_screenH.load(std::memory_order_relaxed);
+                if (w > 0.f && h > 0.f) {
+                    Unity::ThreadAttach();
+                    std::vector<ESP::Prim> local;
+                    ESP::Collect(local, w, h);
+                    os_unfair_lock_lock(&self->_primLock);
+                    self->_pendingPrims = std::move(local);
+                    os_unfair_lock_unlock(&self->_primLock);
+                }
+                self->_collectBusy.store(false);
+            });
+        }
     } else {
         _prims.clear();
     }
 
-    if (Hacks::state.aimbot) {
+    if (aimOn) {
+        Unity::ThreadAttach();
         Aimbot::Tick((float)sz.width, (float)sz.height);
     }
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
 
-    std::vector<StrokeBatch> strokeBatches;
-    std::vector<FillBatch>   fillBatches;
+    for (auto& b : _strokeBatches) if (b.path) CGPathRelease(b.path);
+    for (auto& b : _fillBatches) if (b.path) CGPathRelease(b.path);
+    _strokeBatches.clear();
+    _fillBatches.clear();
     _textUsed   = 0;
     _fillUsed   = 0;
     _strokeUsed = 0;
@@ -315,17 +358,20 @@ static CGMutablePathRef GetFillBatchPath(std::vector<FillBatch>& batches, uint32
     for (auto const& p : _prims) {
         switch (p.kind) {
             case ESP::PRIM_BOX: {
-                CGMutablePathRef sp = GetStrokeBatchPath(strokeBatches, p.rgba, p.thickness > 0 ? p.thickness : 2.0f);
-                KovaVec2 center = { p.x + p.w * 0.5f, p.y };
-                KovaVec2 size   = { p.w, p.h };
-                KovaDraw_Box(sp, center, size, 1);
+                CGMutablePathRef sp = GetStrokeBatchPath(_strokeBatches, p.rgba, p.thickness > 0 ? p.thickness : 2.0f);
+                CGRect r = CGRectMake(p.x, p.y, p.w, p.h);
+                if (r.size.width >= 6.0 && r.size.height >= 6.0)
+                    CGPathAddRoundedRect(sp, NULL, r, 3.0, 3.0);
+                else
+                    CGPathAddRect(sp, NULL, r);
             } break;
             case ESP::PRIM_LINE: {
-                CGMutablePathRef sp = GetStrokeBatchPath(strokeBatches, p.rgba, p.thickness > 0 ? p.thickness : 1.4f);
-                KovaDraw_Line(sp, {p.x, p.y}, {p.w, p.h});
+                CGMutablePathRef sp = GetStrokeBatchPath(_strokeBatches, p.rgba, p.thickness > 0 ? p.thickness : 1.4f);
+                CGPathMoveToPoint(sp, NULL, p.x, p.y);
+                CGPathAddLineToPoint(sp, NULL, p.w, p.h);
             } break;
             case ESP::PRIM_RECTFILL: {
-                CGMutablePathRef fp = GetFillBatchPath(fillBatches, p.rgba);
+                CGMutablePathRef fp = GetFillBatchPath(_fillBatches, p.rgba);
                 CGPathAddRect(fp, NULL, CGRectMake(p.x, p.y, p.w, p.h));
             } break;
             case ESP::PRIM_TEXT: {
@@ -339,19 +385,21 @@ static CGMutablePathRef GetFillBatchPath(std::vector<FillBatch>& batches, uint32
         }
     }
 
-    for (auto& b : strokeBatches) {
+    for (auto& b : _strokeBatches) {
         CAShapeLayer *l = [self grabStroke];
         l.strokeColor = UnpackColor(b.rgba).CGColor;
         l.lineWidth   = b.thickness;
         l.path        = b.path;
         CGPathRelease(b.path);
+        b.path = nullptr;
     }
 
-    for (auto& b : fillBatches) {
+    for (auto& b : _fillBatches) {
         CAShapeLayer *l = [self grabFill];
         l.fillColor = UnpackColor(b.rgba).CGColor;
         l.path      = b.path;
         CGPathRelease(b.path);
+        b.path = nullptr;
     }
 
     if (Aimbot::FovVisible()) {

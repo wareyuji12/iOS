@@ -34,6 +34,7 @@ bool Ready();
 void ThreadAttach();
 
 bool BeginFrame(float uiW, float uiH);
+bool FrameMatchValid();
 void ClearFrameCaches();
 
 bool InMatch();

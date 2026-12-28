@@ -36,11 +36,13 @@ static std::atomic<float> s_uiW{0.f};
 static std::atomic<float> s_uiH{0.f};
 static std::atomic<float> s_uiScale{0.f};
 
-static Matrix4x4 s_frameVP{};
-static bool      s_frameHasVP = false;
-static float     s_frameUiW = 0.f;
-static float     s_frameUiH = 0.f;
-static int       s_frameResolves = 0;
+static Matrix4x4           s_frameVP{};
+static std::atomic<bool>   s_frameHasVP{false};
+static float               s_frameUiW = 0.f;
+static float               s_frameUiH = 0.f;
+static int                 s_frameResolves = 0;
+static std::atomic<void*>  s_frameCam{nullptr};
+static std::atomic<bool>   s_frameMatchValid{false};
 
 static void RefreshScreenMetrics() {
     if ([NSThread isMainThread]) {
@@ -175,6 +177,8 @@ static std::unordered_map<void*, CachedPawn> s_pawnCache;
 void ClearFrameCaches() {
     s_pawnCache.clear();
     s_frameHasVP = false;
+    s_frameCam = nullptr;
+    s_frameMatchValid = false;
 }
 
 static bool ReadIl2CppStringUtf8(void* strObj, char* outBuf, size_t outCap) {
@@ -234,6 +238,7 @@ bool InMatch() {
         ClearFrameCaches();
         s_lastMatchGame = g;
     }
+    s_frameCam.store(cam);
     return true;
 }
 
@@ -244,11 +249,13 @@ bool BeginFrame(float uiW, float uiH) {
     s_frameUiH = uiH;
     RefreshScreenMetrics();
 
-    if (!InMatch() || uiW <= 0.f || uiH <= 0.f) return false;
+    s_frameMatchValid = false;
 
-    void* pMain = Fn(Offsets::table.Camera_get_main);
-    void* cam = pMain ? ((StaticGetObj_t)pMain)(nullptr) : nullptr;
-    if (!SaneUnityObject(cam)) return false;
+    if (!InMatch() || uiW <= 0.f || uiH <= 0.f) return false;
+    s_frameMatchValid = true;
+
+    void* cam = s_frameCam.load();
+    if (!cam) return false;
 
     void* pGetV = Fn(Offsets::table.Camera_INTERNAL_get_V);
     void* pGetP = Fn(Offsets::table.Camera_INTERNAL_get_P);
@@ -278,6 +285,8 @@ bool BeginFrame(float uiW, float uiH) {
     NoteSuccess();
     return true;
 }
+
+bool FrameMatchValid() { return s_frameMatchValid.load(); }
 
 bool ProjectUIKit(Vector3 world, float screenWpt, float screenHpt, Vector3& outUIKit) {
     if (s_frameHasVP && screenWpt > 0.f && screenHpt > 0.f) {
@@ -324,10 +333,13 @@ Vector3 WorldToScreen(Vector3 world) {
         };
     }
 
-    void* pMain = Fn(Offsets::table.Camera_get_main);
-    if (!pMain) return sentinel;
-    void* cam = ((StaticGetObj_t)pMain)(nullptr);
-    if (!SaneUnityObject(cam)) { NoteFailure(); return sentinel; }
+    void* cam = s_frameCam.load();
+    if (!SaneUnityObject(cam)) {
+        void* pMain = Fn(Offsets::table.Camera_get_main);
+        if (!pMain) return sentinel;
+        cam = ((StaticGetObj_t)pMain)(nullptr);
+        if (!SaneUnityObject(cam)) { NoteFailure(); return sentinel; }
+    }
 
     Vector3 out{};
     if (s_preferInternalW2S.load() && Offsets::table.Camera_INTERNAL_W2S) {

@@ -145,7 +145,7 @@ static void RefreshFields(int idx) {
 
 static void IncrementalUpdate(double now) {
     if (!Offsets::EspReady()) return;
-    if (!Unity::InMatch()) { s_pawnCount = 0; return; }
+    if (!Unity::FrameMatchValid()) { s_pawnCount = 0; return; }
 
     Unity::ThreadAttach();
 
@@ -258,7 +258,7 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
 
     static uint64_t lastLogMs = 0;
     uint64_t nowMs = NowMs();
-    if (nowMs - lastLogMs > 2000ull) {
+    if (nowMs - lastLogMs > 10000ull) {
         lastLogMs = nowMs;
         NSLog(@"[KovaHax][ESP] base=0x%lx match=%p pawns=%d drawn=%d sample=(%.1f,%.1f)",
               (unsigned long)KovaGM::CodmBase(),
