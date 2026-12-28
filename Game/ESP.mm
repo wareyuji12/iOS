@@ -4,6 +4,7 @@
 #include "../Hacks/Hacks.h"
 #include "KovaGameMemory.h"
 #import <Foundation/Foundation.h>
+#import <QuartzCore/QuartzCore.h>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
