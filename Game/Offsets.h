@@ -52,6 +52,9 @@ struct OffsetTable {
     uintptr_t List_items_offset              = 0x10;    // ptr to Il2CppArray
     uintptr_t List_size_offset               = 0x18;    // int32 count
     uintptr_t Array_data_offset              = 0x20;    // T[] vector starts here
+
+    // --- Aim (RVA not dumped yet — leave 0 so Aimbot.mm compiles) ---
+    uintptr_t AimAssist_setAimTarget         = 0;
 };
 
 extern OffsetTable table;

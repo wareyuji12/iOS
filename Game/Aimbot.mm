@@ -11,8 +11,9 @@ namespace Aimbot {
 static const char* s_skipReason = "idle";
 
 static void ApplyAimTarget(void* /*player*/) {
-    if (!Offsets::table.AimAssist_setAimTarget) return;
-    // Deferred to Phase 6 — null func-ptr write would crash.
+    // AimAssist setter RVA not yet dumped — no-op. FOV + target pick still
+    // run so the FOV circle draws and a "locked" state is reported; actually
+    // moving the aim is deferred until we have the RVA.
 }
 
 float FovRadius() {

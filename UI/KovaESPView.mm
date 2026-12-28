@@ -199,8 +199,7 @@ static inline UIColor* UnpackColor(uint32_t rgba) {
     if (sz.width <= 0 || sz.height <= 0) return;
 
     // Hang-proofing: if BOTH esp.master AND aimbot.master are off, skip every
-    // IL2CPP call this frame — just clear layers and bail. CADisplayLink keeps
-    // firing (cheap no-op) so toggling the menu enables it instantly.
+    // IL2CPP call this frame. CADisplayLink keeps firing (cheap no-op).
     const bool anyActive = Hacks::state.esp || Hacks::state.aimbot;
     if (!anyActive) {
         if (_strokeLayer.path) _strokeLayer.path = nil;
@@ -209,6 +208,21 @@ static inline UIColor* UnpackColor(uint32_t rgba) {
         _textUsed = 0; _healthUsed = 0;
         return;
     }
+
+    // Rate-limit IL2CPP enumeration to 10 Hz — kemhour pattern. Game runs
+    // at 60/120 Hz but enemy positions don't move faster than our eye can
+    // follow at 10 Hz, and this cuts IL2CPP call rate by 6-12x. Big safety
+    // win against hangs if any single call is slow.
+    static CFTimeInterval lastEnum = 0;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - lastEnum < 0.1) {
+        // Between enumerations we just redraw the CACHED prims — no new game
+        // reads, so game loop stays unblocked. But we must re-run Aimbot each
+        // frame so the FOV circle is smooth.
+        if (Hacks::state.aimbot) Aimbot::Tick((float)sz.width, (float)sz.height);
+        return;
+    }
+    lastEnum = now;
 
     // Pick aim target (same tick)
     Aimbot::Tick((float)sz.width, (float)sz.height);

@@ -9,7 +9,25 @@
 #import "KovaOverlay.h"
 #import "KovaESPView.h"
 #import "KovaMenu.h"
+#import "KovaSecureContainer.h"
 #import <QuartzCore/QuartzCore.h>
+
+// K_547924 port — edge-swipe gesture that opens the menu by dragging
+// in from the left or right screen edge.
+@interface KovaEdgeSwipeGR : UIPanGestureRecognizer
+@property (nonatomic, assign) BOOL fromLeftEdge;
+@end
+@implementation KovaEdgeSwipeGR
+- (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    UITouch *t = [touches anyObject];
+    CGPoint p = [t locationInView:self.view];
+    CGFloat w = self.view.bounds.size.width;
+    _fromLeftEdge = (p.x < 24);
+    BOOL fromRight = (p.x > w - 24);
+    if (!_fromLeftEdge && !fromRight) { self.state = UIGestureRecognizerStateFailed; return; }
+    [super touchesBegan:touches withEvent:event];
+}
+@end
 
 @interface KovaWindow : UIWindow
 @property (nonatomic, weak) UIView *menuRef;
@@ -106,15 +124,28 @@
     _window.rootViewController = vc;
     _window.hidden = NO;
 
+    // Secure container (K_566703 port) wraps our overlay so iOS screen
+    // recording doesn't capture it — captureProtected=NO by default; user
+    // can flip via menu later.
+    KovaSecureContainer *secure = [[KovaSecureContainer alloc] initWithFrame:vc.view.bounds];
+    secure.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [vc.view addSubview:secure];
+
     KovaESPView *esp = [KovaESPView shared];
-    esp.frame = vc.view.bounds;
+    esp.frame = secure.contentView.bounds;
     esp.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [vc.view addSubview:esp];
+    [secure.contentView addSubview:esp];
     [esp start];
 
     KovaMenu *menu = [KovaMenu shared];
-    [vc.view addSubview:menu];
+    [secure.contentView addSubview:menu];
     _window.menuRef = menu;
+
+    // K_547924 port — edge-swipe opens the menu.
+    KovaEdgeSwipeGR *swipe = [[KovaEdgeSwipeGR alloc]
+        initWithTarget:self action:@selector(onEdgeSwipe:)];
+    swipe.maximumNumberOfTouches = 1;
+    [vc.view addGestureRecognizer:swipe];
 
     _fab = [[UIView alloc] initWithFrame:CGRectMake(24, frame.size.height - 80, 56, 56)];
     _fab.backgroundColor = [UIColor colorWithRed:0.9 green:0.12 blue:0.12 alpha:0.9];
@@ -143,7 +174,7 @@
         initWithTarget:self action:@selector(fabDragged:)];
     [_fab addGestureRecognizer:pan];
 
-    [vc.view addSubview:_fab];
+    [secure.contentView addSubview:_fab];
     _window.fabRef = _fab;
 
     _visible = YES;
@@ -152,6 +183,11 @@
 }
 
 - (void)fabTapped { [[KovaMenu shared] toggle]; }
+
+- (void)onEdgeSwipe:(KovaEdgeSwipeGR*)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    [[KovaMenu shared] toggle];
+}
 
 - (void)fabDragged:(UIPanGestureRecognizer*)g {
     CGPoint tr = [g translationInView:_fab.superview];

@@ -24,7 +24,8 @@ KovaHax_FILES = Tweak.xm \
 	Game/Aimbot.mm \
 	UI/KovaOverlay.mm \
 	UI/KovaMenu.mm \
-	UI/KovaESPView.mm
+	UI/KovaESPView.mm \
+	UI/KovaSecureContainer.mm
 
 KovaHax_CFLAGS  = -fobjc-arc -fno-modules -Wno-deprecated-declarations \
                   -Wno-unused-const-variable -Wno-unused-variable -Wno-unused-function \
