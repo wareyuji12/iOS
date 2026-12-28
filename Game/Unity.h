@@ -36,11 +36,13 @@ Vector3 WorldToScreen(Vector3 world);
 int EnumerateOtherPlayers(void** outPlayers, int capacity);
 
 // Accessors into a Player instance (uses Offsets::table + reflection).
-Vector3  PlayerPosition(void* player);
+Vector3  PlayerPosition(void* player);     // feet (via Transform.get_position)
+Vector3  PlayerHeadPosition(void* player); // head (Pawn.get_HeadPosition)
 float    PlayerHealth(void* player);
 int32_t  PlayerTeam(void* player);
 bool     PlayerIsDead(void* player);
 bool     PlayerIsLocal(void* player);
+bool     PlayerIsBot(void* player);        // true if NPC bot
 NSString* PlayerName(void* player);
 
 // Local player convenience

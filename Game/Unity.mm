@@ -2,17 +2,15 @@
 #include "Offsets.h"
 #include "KovaGameMemory.h"
 #import <Foundation/Foundation.h>
-#import <mach-o/dyld.h>
-#import <dlfcn.h>
-#import <cstring>
+#include <cstring>
 
 namespace Unity {
 
-// CODM uses virtual getters, not raw fields. Each "offset" is an RVA to a
-// method we call via function pointer. Base = codm image base + RVA.
+// Enumeration uses GamePlay.get_MatchGame() → BaseGame.EnemyPawns (field 0x178)
+// → iterate List<Pawn*>. Matches Astr's CODM 1.6.59 pattern.
 
-static bool s_initCalled = false;
 static bool s_ready = false;
+static bool s_initCalled = false;
 
 bool Init() {
     if (s_initCalled) return s_ready;
@@ -21,27 +19,34 @@ bool Init() {
     s_ready = (KovaGM::CodmBase() != 0);
     NSLog(@"[sys][Unity] Init — ready=%d codmBase=0x%lx",
           s_ready, (unsigned long)KovaGM::CodmBase());
-    if (!s_ready) s_initCalled = false;  // allow retry
+    if (!s_ready) s_initCalled = false;
     return s_ready;
 }
 
 bool Ready() { return s_ready && KovaGM::CodmBase() != 0; }
 
-// Legacy stubs kept so other code compiles. Not used with CODM (no public il2cpp).
 void* FindClass(const char*, const char*, const char*) { return nullptr; }
 int32_t FieldOffset(void*, const char*) { return -1; }
 
-// ------------- helpers -------------
-// Get absolute function address from RVA.
 static inline void* Fn(uintptr_t rva) {
-    uintptr_t base = KovaGM::CodmBase();
-    return (base && rva) ? (void*)(base + rva) : nullptr;
+    uintptr_t b = KovaGM::CodmBase();
+    return (b && rva) ? (void*)(b + rva) : nullptr;
 }
 
-// ------------- Camera -------------
+// Safe field read. All pointer derefs are naked — the Mach exception handler
+// will swallow any SIGBUS from bad ptrs that happens INSIDE our dylib; game
+// pointers that arrive stale here still crash in codm (handler can't cover).
+// To minimize that risk we null-check every step.
+template <typename T>
+static inline T ReadField(void* obj, uintptr_t off, T fallback = T{}) {
+    if (!obj) return fallback;
+    return *(T*)((uintptr_t)obj + off);
+}
+
+// -------- Camera --------
 Vector3 WorldToScreen(Vector3 world) {
     Vector3 sentinel{0, 0, -1};
-    void* pMain = Fn(Offsets::table.Camera_main);
+    void* pMain = Fn(Offsets::table.Camera_get_main);
     void* pW2S  = Fn(Offsets::table.Camera_WorldToScreenPoint);
     if (!pMain || !pW2S) return sentinel;
 
@@ -49,60 +54,13 @@ Vector3 WorldToScreen(Vector3 world) {
     void* cam = ((GetMainFn)pMain)();
     if (!cam) return sentinel;
 
-    // IL2CPP ABI on arm64: struct returns up to 16 bytes are returned in x0/x1.
-    // Vector3 is 12 bytes → passed in x0 as a packed value. We declare it as a
-    // regular C ABI call.
     typedef Vector3 (*W2SFn)(void*, Vector3);
-    Vector3 out = ((W2SFn)pW2S)(cam, world);
-    return out;
+    return ((W2SFn)pW2S)(cam, world);
 }
 
-// ------------- Pawn accessors (virtual methods — this* in x0) -------------
-Vector3 PlayerPosition(void* player) {
-    void* fn = Fn(Offsets::table.Pawn_getTargetCenterPos);
-    if (!player || !fn) return {0, 0, 0};
-    typedef Vector3 (*GetVec3Fn)(void*);
-    return ((GetVec3Fn)fn)(player);
-}
-
-float PlayerHealth(void* player) {
-    void* fn = Fn(Offsets::table.Pawn_getHealth);
-    if (!player || !fn) return 0.f;
-    typedef float (*GetFloatFn)(void*);
-    return ((GetFloatFn)fn)(player);
-}
-
-int32_t PlayerTeam(void* player) {
-    void* fn = Fn(Offsets::table.Pawn_getCamp);
-    if (!player || !fn) return -1;
-    typedef int32_t (*GetIntFn)(void*);
-    return ((GetIntFn)fn)(player);
-}
-
-bool PlayerIsDead(void* player) {
-    void* fn = Fn(Offsets::table.Pawn_isDead);
-    if (!player) return true;
-    if (!fn) {
-        // Fall back to inverted IsAlive
-        void* alive = Fn(Offsets::table.Pawn_getIsAlive);
-        if (!alive) return false;
-        typedef bool (*GetBoolFn)(void*);
-        return !((GetBoolFn)alive)(player);
-    }
-    typedef bool (*GetBoolFn)(void*);
-    return ((GetBoolFn)fn)(player);
-}
-
-bool PlayerIsLocal(void* player) {
-    void* local = LocalPlayer();
-    return local && local == player;
-}
-
-NSString* PlayerName(void* /*player*/) { return @"?"; }
-
-// ------------- Local pawn + list -------------
+// -------- Local pawn --------
 void* LocalPlayer() {
-    void* fn = Fn(Offsets::table.Pawn_getLocalPawn);
+    void* fn = Fn(Offsets::table.GamePlay_get_LocalPawn);
     if (!fn) return nullptr;
     typedef void* (*StaticFn)();
     return ((StaticFn)fn)();
@@ -110,16 +68,91 @@ void* LocalPlayer() {
 
 int32_t LocalTeam() { return PlayerTeam(LocalPlayer()); }
 
+// -------- Pawn accessors --------
+Vector3 PlayerPosition(void* player) {
+    // Use Transform → position (more reliable than m_HeadBone offset)
+    if (!player) return {0, 0, 0};
+    void* pGetT = Fn(Offsets::table.Component_get_transform);
+    void* pGetP = Fn(Offsets::table.Transform_get_position);
+    if (!pGetT || !pGetP) return {0, 0, 0};
+    typedef void* (*GetTFn)(void*);
+    typedef Vector3 (*GetPFn)(void*);
+    void* t = ((GetTFn)pGetT)(player);
+    if (!t) return {0, 0, 0};
+    return ((GetPFn)pGetP)(t);
+}
+
+Vector3 PlayerHeadPosition(void* player) {
+    if (!player) return {0, 0, 0};
+    void* fn = Fn(Offsets::table.Pawn_get_HeadPosition);
+    if (!fn) return PlayerPosition(player);
+    typedef Vector3 (*Fn3)(void*);
+    return ((Fn3)fn)(player);
+}
+
+float PlayerHealth(void* player) {
+    // Field read path: Pawn → AttackableInfo → m_Health
+    if (!player) return 0.f;
+    void* info = ReadField<void*>(player, Offsets::table.AT_m_AttackableInfo);
+    if (!info) return 0.f;
+    return ReadField<float>(info, Offsets::table.ATInfo_m_Health);
+}
+
+int32_t PlayerTeam(void* player) {
+    if (!player) return -1;
+    void* fn = Fn(Offsets::table.Pawn_get_TeamId);
+    if (!fn) return -1;
+    typedef uint32_t (*GetFn)(void*);
+    return (int32_t)((GetFn)fn)(player);
+}
+
+bool PlayerIsDead(void* player) {
+    if (!player) return true;
+    // Pawn.m_IsAlive is a BOOL field at 0x550
+    return !ReadField<bool>(player, Offsets::table.Pawn_m_IsAlive);
+}
+
+bool PlayerIsBot(void* player) {
+    if (!player) return false;
+    return ReadField<bool>(player, Offsets::table.Pawn_m_IsBot);
+}
+
+bool PlayerIsLocal(void* player) {
+    void* lp = LocalPlayer();
+    return lp && lp == player;
+}
+
+NSString* PlayerName(void* /*player*/) { return @"?"; }
+
+// -------- Enumerate enemy pawns --------
 int EnumerateOtherPlayers(void** outPlayers, int capacity) {
     if (!outPlayers || capacity <= 0) return 0;
-    // No pawn-list dumper found yet — return just the local player so ESP has
-    // SOMETHING to draw (its own box at the local-player position, proves
-    // the Camera + Pawn pipeline works). Replace once PawnManager singleton
-    // offset is extracted.
-    void* lp = LocalPlayer();
-    if (!lp) return 0;
-    outPlayers[0] = lp;
-    return 1;
+
+    // Get MatchGame (static)
+    void* pMG = Fn(Offsets::table.GamePlay_get_MatchGame);
+    if (!pMG) return 0;
+    typedef void* (*StaticFn)();
+    void* game = ((StaticFn)pMG)();
+    if (!game) return 0;
+
+    // EnemyPawns field (ptr to List<Pawn*>) at offset 0x178
+    void* list = ReadField<void*>(game, Offsets::table.BaseGame_EnemyPawns);
+    if (!list) return 0;
+
+    // List<T>: _items at +0x10, _size at +0x18
+    void* items = ReadField<void*>(list, Offsets::table.List_items_offset);
+    int32_t size = ReadField<int32_t>(list, Offsets::table.List_size_offset);
+    if (!items || size <= 0 || size > 256) return 0;
+
+    // IL2CppArray<T>: vector starts at +0x20 after the array header
+    void** array = (void**)((uintptr_t)items + Offsets::table.Array_data_offset);
+
+    int n = 0;
+    for (int i = 0; i < size && n < capacity; i++) {
+        void* p = array[i];
+        if (p) outPlayers[n++] = p;
+    }
+    return n;
 }
 
 } // namespace Unity

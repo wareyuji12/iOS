@@ -25,6 +25,7 @@
 #include <vector>
 #include "../Game/ESP.h"
 #include "../Game/Aimbot.h"
+#include "../Hacks/Hacks.h"
 
 // Vector2 shape matches kemhour's draw-method types
 struct KovaVec2 { float x, y; };
@@ -196,6 +197,18 @@ static inline UIColor* UnpackColor(uint32_t rgba) {
 - (void)tick {
     const CGSize sz = self.bounds.size;
     if (sz.width <= 0 || sz.height <= 0) return;
+
+    // Hang-proofing: if BOTH esp.master AND aimbot.master are off, skip every
+    // IL2CPP call this frame — just clear layers and bail. CADisplayLink keeps
+    // firing (cheap no-op) so toggling the menu enables it instantly.
+    const bool anyActive = Hacks::state.esp || Hacks::state.aimbot;
+    if (!anyActive) {
+        if (_strokeLayer.path) _strokeLayer.path = nil;
+        if (!_fovLayer.hidden) _fovLayer.hidden = YES;
+        [self parkRestOfPools];
+        _textUsed = 0; _healthUsed = 0;
+        return;
+    }
 
     // Pick aim target (same tick)
     Aimbot::Tick((float)sz.width, (float)sz.height);
