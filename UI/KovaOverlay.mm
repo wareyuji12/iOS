@@ -26,7 +26,12 @@
 @end
 @implementation KovaOverlayVC
 - (BOOL)prefersStatusBarHidden { return YES; }
+// shouldAutorotate was deprecated in iOS 16 (the system now follows
+// supportedInterfaceOrientations alone).
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-implementations"
 - (BOOL)shouldAutorotate { return YES; }
+#pragma clang diagnostic pop
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
     return UIInterfaceOrientationMaskAll;
 }

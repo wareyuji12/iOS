@@ -8,6 +8,7 @@
 #include "../Hacks/Hacks.h"
 #include <atomic>
 #include <os/lock.h>
+#include <unordered_map>
 
 struct KovaVec2 { float x, y; };
 
@@ -39,6 +40,8 @@ struct FillBatch {
 @implementation KovaESPView {
     std::vector<ESP::Prim> _prims;
     std::vector<ESP::Prim> _pendingPrims;
+    std::vector<ESP::Prim> _collectBuffer;  // reused by background thread
+    bool _hasNewPrims;                       // guarded by _primLock
     os_unfair_lock _primLock;
     dispatch_queue_t _collectQueue;
     std::atomic<bool> _collectBusy;
@@ -46,6 +49,7 @@ struct FillBatch {
     std::atomic<float> _screenH;
     std::vector<StrokeBatch> _strokeBatches;
     std::vector<FillBatch> _fillBatches;
+    std::unordered_map<uint32_t, CGColorRef> _colorCache;
 }
 
 + (instancetype)shared {
@@ -80,6 +84,7 @@ struct FillBatch {
     _labelFont = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightMedium];
 
     _primLock = OS_UNFAIR_LOCK_INIT;
+    _hasNewPrims = false;
     _collectQueue = dispatch_queue_create("com.kova.esp.collect", DISPATCH_QUEUE_SERIAL);
     _collectBusy = false;
     _screenW = 0.f;
@@ -98,20 +103,14 @@ struct FillBatch {
     _watermarkView.layer.cornerRadius = 15.0;
     _watermarkView.layer.borderWidth = 1.2;
     _watermarkView.layer.borderColor = [glowRed colorWithAlphaComponent:0.85].CGColor;
+    // Static shadow only — a pulsing shadowRadius animation forces the GPU to
+    // recompute the shadow bitmap every frame, which costs 2–5ms per frame on
+    // older devices. Keep the glow look without the per-frame recomputation.
     _watermarkView.layer.shadowColor = glowRed.CGColor;
     _watermarkView.layer.shadowOpacity = 0.9;
     _watermarkView.layer.shadowRadius = 11.0;
     _watermarkView.layer.shadowOffset = CGSizeZero;
     _watermarkView.layer.masksToBounds = NO;
-
-    CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"shadowRadius"];
-    pulse.fromValue = @(8.0);
-    pulse.toValue   = @(15.0);
-    pulse.duration  = 1.6;
-    pulse.autoreverses = YES;
-    pulse.repeatCount  = HUGE_VALF;
-    pulse.removedOnCompletion = NO;
-    [_watermarkView.layer addAnimation:pulse forKey:@"kovaGlow"];
 
     _watermarkLabel = [[UILabel alloc] initWithFrame:_watermarkView.bounds];
     _watermarkLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -123,10 +122,9 @@ struct FillBatch {
                 NSForegroundColorAttributeName: UIColor.whiteColor,
                 NSKernAttributeName: @(1.6)
             }];
-    _watermarkLabel.layer.shadowColor = glowRed.CGColor;
-    _watermarkLabel.layer.shadowOpacity = 0.95;
-    _watermarkLabel.layer.shadowRadius = 6.0;
-    _watermarkLabel.layer.shadowOffset = CGSizeZero;
+    // Dropped the label's second shadow — the view's shadow already draws the
+    // red glow, and stacking two offscreen shadow passes was doubling the
+    // per-frame compositing cost for no visible benefit.
     [_watermarkView addSubview:_watermarkLabel];
 
     _watermarkView.hidden = !Hacks::state.watermark;
@@ -181,6 +179,8 @@ struct FillBatch {
     for (auto& b : _fillBatches) if (b.path) CGPathRelease(b.path);
     _strokeBatches.clear();
     _fillBatches.clear();
+    for (auto& kv : _colorCache) if (kv.second) CGColorRelease(kv.second);
+    _colorCache.clear();
     ESP::StopSnapshot();
 }
 
@@ -262,12 +262,17 @@ static inline void KovaDraw_Circle(CGMutablePathRef path, float cx, float cy, fl
     for (int i = _strokeUsed; i < (int)_strokePool.count; i++) _strokePool[i].hidden = YES;
 }
 
-static inline UIColor* UnpackColor(uint32_t rgba) {
+static inline CGColorRef GetCachedCGColor(std::unordered_map<uint32_t, CGColorRef>& cache, uint32_t rgba) {
+    auto it = cache.find(rgba);
+    if (it != cache.end()) return it->second;
     CGFloat r = ((rgba >> 24) & 0xFF) / 255.0;
     CGFloat g = ((rgba >> 16) & 0xFF) / 255.0;
     CGFloat b = ((rgba >>  8) & 0xFF) / 255.0;
     CGFloat a = ( rgba        & 0xFF) / 255.0;
-    return [UIColor colorWithRed:r green:g blue:b alpha:a];
+    UIColor *uc = [UIColor colorWithRed:r green:g blue:b alpha:a];
+    CGColorRef cg = CGColorRetain(uc.CGColor);
+    cache[rgba] = cg;
+    return cg;
 }
 
 static CGMutablePathRef GetStrokeBatchPath(std::vector<StrokeBatch>& batches,
@@ -315,35 +320,48 @@ static CGMutablePathRef GetFillBatchPath(std::vector<FillBatch>& batches, uint32
         return;
     }
 
+    // Pull in any freshly-collected prims (the lock is held for only the swap).
+    // If background hasn't finished a new collection since last tick, keep
+    // rendering what we have — swapping an empty pending vector would cause
+    // the ESP to flicker off every tick while a slow collection is in flight.
     if (espOn) {
         os_unfair_lock_lock(&_primLock);
-        _prims.swap(_pendingPrims);
-        os_unfair_lock_unlock(&_primLock);
-
-        if (!_collectBusy.exchange(true)) {
-            dispatch_async(_collectQueue, ^{
-                float w = self->_screenW.load(std::memory_order_relaxed);
-                float h = self->_screenH.load(std::memory_order_relaxed);
-                if (w > 0.f && h > 0.f) {
-                    Unity::ThreadAttach();
-                    std::vector<ESP::Prim> local;
-                    ESP::Collect(local, w, h);
-                    os_unfair_lock_lock(&self->_primLock);
-                    self->_pendingPrims = std::move(local);
-                    os_unfair_lock_unlock(&self->_primLock);
-                }
-                self->_collectBusy.store(false);
-            });
+        if (_hasNewPrims) {
+            _prims.swap(_pendingPrims);
+            _hasNewPrims = false;
         }
+        os_unfair_lock_unlock(&_primLock);
     } else {
         _prims.clear();
     }
 
-    if (aimOn) {
-        Unity::ThreadAttach();
-        Aimbot::Tick((float)sz.width, (float)sz.height);
+    // Kick off the next background collect (ESP + Aimbot run together off the
+    // main thread). Everything that touches IL2CPP or mach_vm_read lives here.
+    if (!_collectBusy.exchange(true)) {
+        dispatch_async(_collectQueue, ^{
+            float w = self->_screenW.load(std::memory_order_relaxed);
+            float h = self->_screenH.load(std::memory_order_relaxed);
+            bool bgEsp = Hacks::state.esp;
+            bool bgAim = Hacks::state.aimbot;
+            if (w > 0.f && h > 0.f && (bgEsp || bgAim)) {
+                Unity::ThreadAttach();
+                if (bgEsp) {
+                    self->_collectBuffer.clear();
+                    ESP::Collect(self->_collectBuffer, w, h);
+                    os_unfair_lock_lock(&self->_primLock);
+                    self->_pendingPrims.swap(self->_collectBuffer);
+                    self->_hasNewPrims = true;
+                    os_unfair_lock_unlock(&self->_primLock);
+                }
+                if (bgAim) {
+                    Aimbot::Tick(w, h);
+                }
+            }
+            self->_collectBusy.store(false);
+        });
     }
 
+    // Everything below is pure CoreAnimation work on the main thread.
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
 
@@ -378,7 +396,7 @@ static CGMutablePathRef GetFillBatchPath(std::vector<FillBatch>& batches, uint32
                 CATextLayer *t = [self grabText];
                 NSString *newStr = [NSString stringWithUTF8String:p.text] ?: @"";
                 if (![t.string isEqual:newStr]) t.string = newStr;
-                t.foregroundColor = UnpackColor(p.rgba).CGColor;
+                t.foregroundColor = GetCachedCGColor(_colorCache, p.rgba);
                 CGFloat w = 130, h = 14;
                 t.frame = CGRectMake(p.x - w * 0.5, p.y, w, h);
             } break;
@@ -387,7 +405,7 @@ static CGMutablePathRef GetFillBatchPath(std::vector<FillBatch>& batches, uint32
 
     for (auto& b : _strokeBatches) {
         CAShapeLayer *l = [self grabStroke];
-        l.strokeColor = UnpackColor(b.rgba).CGColor;
+        l.strokeColor = GetCachedCGColor(_colorCache, b.rgba);
         l.lineWidth   = b.thickness;
         l.path        = b.path;
         CGPathRelease(b.path);
@@ -396,7 +414,7 @@ static CGMutablePathRef GetFillBatchPath(std::vector<FillBatch>& batches, uint32
 
     for (auto& b : _fillBatches) {
         CAShapeLayer *l = [self grabFill];
-        l.fillColor = UnpackColor(b.rgba).CGColor;
+        l.fillColor = GetCachedCGColor(_colorCache, b.rgba);
         l.path      = b.path;
         CGPathRelease(b.path);
         b.path = nullptr;

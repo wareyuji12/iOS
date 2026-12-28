@@ -25,20 +25,18 @@ void Tick(float screenWpt, float screenHpt) {
     if (!Hacks::state.aimbot) { s_skipReason = "master off"; return; }
     if (screenWpt <= 0.f || screenHpt <= 0.f) { s_skipReason = "invalid viewport"; return; }
 
-    const float fov = FovRadius();
-    const float cx = screenWpt * 0.5f;
-    const float cy = screenHpt * 0.5f;
-
     if (!Unity::Ready() || !Offsets::AimReady()) {
         s_skipReason = "offsets unresolved";
         return;
     }
-    if (!Unity::InMatch()) {
-        s_skipReason = "not in match";
-        return;
-    }
+
+    // Reuse BeginFrame's cached state when ESP ran this tick; otherwise set it up ourselves.
     if (!Hacks::state.esp) {
         Unity::BeginFrame(screenWpt, screenHpt);
+    }
+    if (!Unity::FrameMatchValid()) {
+        s_skipReason = "not in match";
+        return;
     }
 
     void* local = Unity::LocalPlayer();
@@ -49,12 +47,18 @@ void Tick(float screenWpt, float screenHpt) {
     int n = Unity::EnumerateOtherPlayers(list, 64);
     if (n <= 0) { s_skipReason = "no players"; return; }
 
+    const float fov = FovRadius();
+    const float cx = screenWpt * 0.5f;
+    const float cy = screenHpt * 0.5f;
+    const float fov2 = fov * fov;
+
     void* best = nullptr;
-    float bestScore = std::numeric_limits<float>::infinity();
+    float bestScore2 = std::numeric_limits<float>::infinity();
 
     for (int i = 0; i < n; ++i) {
         void* p = list[i];
-        if (!p || Unity::PlayerIsLocal(p) || Unity::PlayerIsDead(p)) continue;
+        if (!p || p == local) continue;  // direct pointer compare, no IL2CPP call
+        if (Unity::PlayerIsDead(p)) continue;
         if (Unity::PlayerTeam(p) == localTeam) continue;
 
         Unity::Vector3 pw = Unity::PlayerPosition(p);
@@ -63,9 +67,9 @@ void Tick(float screenWpt, float screenHpt) {
 
         float dx = target.x - cx;
         float dy = target.y - cy;
-        float d  = std::sqrt(dx * dx + dy * dy);
-        if (d > fov) continue;
-        if (d < bestScore) { bestScore = d; best = p; }
+        float d2 = dx * dx + dy * dy;
+        if (d2 > fov2) continue;
+        if (d2 < bestScore2) { bestScore2 = d2; best = p; }
     }
 
     if (!best) { s_skipReason = "no target"; return; }

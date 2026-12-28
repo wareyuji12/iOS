@@ -67,7 +67,7 @@ static uint64_t NowMs() {
     return (mach_absolute_time() * tb.numer / tb.denom) / 1000000ull;
 }
 
-static void ThrottleLog(const char* tag, NSString *msg) {
+static bool ThrottleOK(const char* tag) {
     static NSMutableDictionary *lastLog = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ lastLog = [NSMutableDictionary dictionary]; });
@@ -75,10 +75,20 @@ static void ThrottleLog(const char* tag, NSString *msg) {
         NSString *k = [NSString stringWithUTF8String:tag];
         NSNumber *last = lastLog[k];
         uint64_t now = NowMs();
-        if (last && now - last.unsignedLongLongValue < 5000ull) return;
+        if (last && now - last.unsignedLongLongValue < 5000ull) return false;
         lastLog[k] = @(now);
+        return true;
     }
-    NSLog(@"[sys][Unity][%s] %@", tag, msg);
+}
+
+static void ThrottleLog(const char* tag, NSString *fmt, ...) NS_FORMAT_FUNCTION(2, 3);
+static void ThrottleLog(const char* tag, NSString *fmt, ...) {
+    if (!ThrottleOK(tag)) return;
+    va_list args;
+    va_start(args, fmt);
+    NSString *s = [[NSString alloc] initWithFormat:fmt arguments:args];
+    va_end(args);
+    NSLog(@"[sys][Unity][%s] %@", tag, s);
 }
 
 typedef void* (*il2cpp_domain_get_t)();
@@ -314,9 +324,10 @@ bool ProjectUIKit(Vector3 world, float screenWpt, float screenHpt, Vector3& outU
 
 Vector3 WorldToScreen(Vector3 world) {
     Vector3 sentinel{0, 0, -1};
-    if (!Ready()) return sentinel;
-    RefreshScreenMetrics();
 
+    // Fast path: VP matrix cached by BeginFrame. BeginFrame already called
+    // Ready() and RefreshScreenMetrics(), so we can skip them here — this is
+    // the hot path called per-pawn.
     if (s_frameHasVP && s_frameUiW > 0.f && s_frameUiH > 0.f) {
         const float* m = s_frameVP.m;
         float cx = m[0]*world.x + m[4]*world.y + m[8]*world.z  + m[12];
@@ -332,6 +343,10 @@ Vector3 WorldToScreen(Vector3 world) {
             cw
         };
     }
+
+    // Slow fallback: IL2CPP call to Camera.WorldToScreenPoint.
+    if (!Ready()) return sentinel;
+    RefreshScreenMetrics();
 
     void* cam = s_frameCam.load();
     if (!SaneUnityObject(cam)) {
@@ -724,10 +739,6 @@ int EnumerateOtherPlayers(void** outPlayers, int capacity) {
 
         void* items = SafeRead<void*>(list, Offsets::table.List_items_offset);
         int32_t size = SafeRead<int32_t>(list, Offsets::table.List_size_offset);
-
-        ThrottleLog("enum",
-            ([NSString stringWithFormat:@"attempt=%d listOff=0x%lx list=%p items=%p size=%d",
-                attempt, (unsigned long)listOff, list, items, size]));
 
         if (!SanePointer(items) || size <= 0) continue;
         if (size > 256) { NoteFailure(); continue; }

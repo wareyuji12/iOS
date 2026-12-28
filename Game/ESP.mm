@@ -147,10 +147,8 @@ static void IncrementalUpdate(double now) {
     if (!Offsets::EspReady()) return;
     if (!Unity::FrameMatchValid()) { s_pawnCount = 0; return; }
 
-    Unity::ThreadAttach();
-
     if (now - s_lastEnumTime > 0.5) {
-        @try { ReEnumPawns(now); } @catch (...) {}
+        ReEnumPawns(now);
     }
 
     if (s_pawnCount <= 0) return;
@@ -158,12 +156,12 @@ static void IncrementalUpdate(double now) {
     for (int k = 0; k < 2; k++) {
         int idx = s_posRR % s_pawnCount;
         s_posRR++;
-        @try { RefreshPosition(idx, now); } @catch (...) {}
+        RefreshPosition(idx, now);
     }
 
     int fidx = s_fieldRR % s_pawnCount;
     s_fieldRR++;
-    @try { RefreshFields(fidx); } @catch (...) {}
+    RefreshFields(fidx);
 }
 
 void StartSnapshot() {}
@@ -181,7 +179,7 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
     Unity::BeginFrame(screenWpt, screenHpt);
 
     double now = CACurrentMediaTime();
-    @try { IncrementalUpdate(now); } @catch (...) {}
+    IncrementalUpdate(now);
 
     if (s_pawnCount <= 0) { s_skipReason = "no pawns"; return; }
 
