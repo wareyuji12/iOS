@@ -111,10 +111,8 @@ struct KovaVec2 { float x, y; };
     if (_watermarkView) {
         CGSize sz = self.bounds.size;
         CGFloat topY = 10.0;
-        if (@available(iOS 11.0, *)) {
-            CGFloat safeTop = self.safeAreaInsets.top;
-            if (safeTop > 20.0 && sz.height > sz.width) topY = safeTop + 4.0;
-        }
+        CGFloat safeTop = self.safeAreaInsets.top;
+        if (safeTop > 20.0 && sz.height > sz.width) topY = safeTop + 4.0;
         _watermarkView.frame = CGRectMake((sz.width - 152.0) * 0.5, topY, 152.0, 30.0);
     }
 }
@@ -122,7 +120,7 @@ struct KovaVec2 { float x, y; };
 - (void)start {
     if (_displayLink) return;
     _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
-    if (@available(iOS 15.0, *)) {
+    if ([_displayLink respondsToSelector:@selector(setPreferredFrameRateRange:)]) {
         _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(24, 30, 30);
     } else {
         _displayLink.preferredFramesPerSecond = 30;
