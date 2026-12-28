@@ -67,16 +67,17 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
     const uint32_t healthBg  = Pack(  0,   0,   0, 160);
 
     int drawn = 0;
+    const bool debugAll = Hacks::state.espDebugAll;
+
     for (int i = 0; i < n; i++) {
         void* p = list[i];
         if (!p) continue;
-        if (p == local) continue;
-        if (Unity::PlayerIsDead(p)) continue;
+        if (p == local && !debugAll) continue;
+        if (!debugAll && Unity::PlayerIsDead(p)) continue;
 
         bool isBot = Unity::PlayerIsBot(p);
         int team = Unity::PlayerTeam(p);
-        // Only skip same-team if NOT a bot (bots are always enemies in CODM MP)
-        if (!isBot && team == localTeam) continue;
+        if (!debugAll && !isBot && team == localTeam) continue;
 
         Unity::Vector3 feet = Unity::PlayerPosition(p);
         Unity::Vector3 head = Unity::PlayerHeadPosition(p);

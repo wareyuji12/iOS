@@ -16,6 +16,7 @@ struct State {
     bool espSkeleton = false;
     bool espCount = false;
     bool espLine = false;
+    bool espDebugAll = false;  // draw EVERY pawn regardless of team/alive — diagnostic
 
     // ---- Aimbot ----
     bool aimbot = false;       // master toggle

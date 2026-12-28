@@ -347,7 +347,8 @@ typedef NS_ENUM(NSInteger, KovaTab) {
             [self buildSwitch:@"Name"        bind:&Hacks::state.espName     key:@"esp.name"   into:_content atY:y]; y += 36;
             [self buildSwitch:@"Distance"    bind:&Hacks::state.espDistance key:@"esp.dist"   into:_content atY:y]; y += 36;
             [self buildSwitch:@"Tracer Line" bind:&Hacks::state.espLine     key:@"esp.line"   into:_content atY:y]; y += 36;
-            [self buildSwitch:@"Enemy Count" bind:&Hacks::state.espCount    key:@"esp.count"  into:_content atY:y]; y += 44;
+            [self buildSwitch:@"Enemy Count" bind:&Hacks::state.espCount    key:@"esp.count"  into:_content atY:y]; y += 36;
+            [self buildSwitch:@"Debug: Draw ALL" bind:&Hacks::state.espDebugAll key:@"esp.debugall" into:_content atY:y]; y += 44;
         } break;
 
         case KovaTabAim: {
