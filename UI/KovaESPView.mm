@@ -120,11 +120,7 @@ struct KovaVec2 { float x, y; };
 - (void)start {
     if (_displayLink) return;
     _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
-    if ([_displayLink respondsToSelector:@selector(setPreferredFrameRateRange:)]) {
-        _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(24, 30, 30);
-    } else {
-        _displayLink.preferredFramesPerSecond = 30;
-    }
+    _displayLink.preferredFramesPerSecond = 30;
     [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 
