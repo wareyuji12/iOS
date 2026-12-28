@@ -9,7 +9,6 @@
 #include <cstring>
 #include <algorithm>
 #include <atomic>
-#include <mutex>
 #include <mach/mach_time.h>
 
 namespace ESP {
@@ -45,25 +44,28 @@ static inline Prim MakeText(float x, float y, const char* t, uint32_t rgba) {
     return p;
 }
 
-struct PawnSnapshot {
-    void* pawn;
-    Unity::Vector3 feetW;
-    Unity::Vector3 headW;
-    float health;
-    int   team;
-    bool  isBot;
+struct PawnSnap {
+    void*         pawn;
+    Unity::Vector3 feetW, headW;
+    Unity::Vector3 feetVel, headVel;
+    float         health;
+    int           team;
+    bool          isBot;
 };
 
-struct SnapshotFrame {
-    std::vector<PawnSnapshot> pawns;
-    Unity::Vector3 localPos{0,0,0};
-    int localTeam = -1;
-    bool valid = false;
+static const int MAX_PAWNS = 32;
+struct SnapFrame {
+    PawnSnap pawns[MAX_PAWNS];
+    int      count;
+    Unity::Vector3 localPos;
+    int      localTeam;
+    double   captureTime;
 };
 
-static SnapshotFrame s_snapA, s_snapB;
+static SnapFrame s_frameA{};
+static SnapFrame s_frameB{};
 static std::atomic<int> s_active{0};
-static std::mutex       s_writeMutex;
+
 static dispatch_source_t s_snapTimer = nullptr;
 static dispatch_queue_t  s_snapQueue = nullptr;
 
@@ -84,43 +86,71 @@ static void TakeSnapshot() {
     Unity::Vector3 localPos = local ? Unity::PlayerPosition(local) : (Unity::Vector3){0,0,0};
     int localTeam = local ? Unity::PlayerTeam(local) : -1;
 
-    void* list[64] = {};
-    int n = Unity::EnumerateOtherPlayers(list, 64);
+    void* list[MAX_PAWNS * 2] = {};
+    int n = Unity::EnumerateOtherPlayers(list, MAX_PAWNS * 2);
     if (n <= 0) return;
 
-    std::lock_guard<std::mutex> lk(s_writeMutex);
-    SnapshotFrame& dst = (s_active.load() == 0) ? s_snapB : s_snapA;
-    dst.pawns.clear();
-    dst.pawns.reserve(n);
-    dst.localPos = localPos;
-    dst.localTeam = localTeam;
+    int inactiveIdx = (s_active.load(std::memory_order_acquire) == 0) ? 1 : 0;
+    SnapFrame& dst = inactiveIdx == 0 ? s_frameA : s_frameB;
+    const SnapFrame& prev = inactiveIdx == 0 ? s_frameB : s_frameA;
 
+    double now = CACurrentMediaTime();
+    double dt = (prev.captureTime > 0) ? (now - prev.captureTime) : 0;
+
+    int out = 0;
     const float maxDist = s_maxDist;
     const float maxDist2 = maxDist * maxDist;
 
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < n && out < MAX_PAWNS; i++) {
         void* p = list[i];
         if (!p || p == local) continue;
-        if (Unity::PlayerIsDead(p)) continue;
 
-        PawnSnapshot ps;
-        ps.pawn   = p;
-        ps.feetW  = Unity::PlayerPosition(p);
-        ps.headW  = Unity::PlayerHeadPosition(p);
-        ps.health = Unity::PlayerHealth(p);
-        ps.team   = Unity::PlayerTeam(p);
-        ps.isBot  = Unity::PlayerIsBot(p);
+        bool alive = !Unity::PlayerIsDead(p);
+        if (!alive) continue;
 
-        float d2 = Dist2(localPos.x, localPos.y, localPos.z,
-                         ps.feetW.x, ps.feetW.y, ps.feetW.z);
+        Unity::Vector3 feet = Unity::PlayerPosition(p);
+        Unity::Vector3 head = Unity::PlayerHeadPosition(p);
+        int team            = Unity::PlayerTeam(p);
+        bool isBot          = Unity::PlayerIsBot(p);
+        float hp            = Unity::PlayerHealth(p);
+
+        float d2 = Dist2(localPos.x, localPos.y, localPos.z, feet.x, feet.y, feet.z);
         if (d2 > maxDist2) continue;
-        if (!ps.isBot && ps.team == localTeam) continue;
+        if (!isBot && team == localTeam) continue;
 
-        dst.pawns.push_back(ps);
+        Unity::Vector3 feetVel{0,0,0}, headVel{0,0,0};
+        if (dt > 0.01 && dt < 2.0) {
+            for (int k = 0; k < prev.count; k++) {
+                if (prev.pawns[k].pawn == p) {
+                    float inv = 1.0f / (float)dt;
+                    feetVel = {(feet.x - prev.pawns[k].feetW.x) * inv,
+                               (feet.y - prev.pawns[k].feetW.y) * inv,
+                               (feet.z - prev.pawns[k].feetW.z) * inv};
+                    headVel = {(head.x - prev.pawns[k].headW.x) * inv,
+                               (head.y - prev.pawns[k].headW.y) * inv,
+                               (head.z - prev.pawns[k].headW.z) * inv};
+                    break;
+                }
+            }
+        }
+
+        PawnSnap& s = dst.pawns[out++];
+        s.pawn    = p;
+        s.feetW   = feet;
+        s.headW   = head;
+        s.feetVel = feetVel;
+        s.headVel = headVel;
+        s.health  = hp;
+        s.team    = team;
+        s.isBot   = isBot;
     }
 
-    dst.valid = true;
-    s_active.store((&dst == &s_snapA) ? 0 : 1);
+    dst.count = out;
+    dst.localPos = localPos;
+    dst.localTeam = localTeam;
+    dst.captureTime = now;
+
+    s_active.store(inactiveIdx, std::memory_order_release);
 }
 
 void StartSnapshot() {
@@ -130,12 +160,12 @@ void StartSnapshot() {
                                                  QOS_CLASS_USER_INITIATED, 0));
     s_snapTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, s_snapQueue);
     dispatch_source_set_timer(s_snapTimer, DISPATCH_TIME_NOW,
-                               250ull * NSEC_PER_MSEC, 20ull * NSEC_PER_MSEC);
+                               200ull * NSEC_PER_MSEC, 20ull * NSEC_PER_MSEC);
     dispatch_source_set_event_handler(s_snapTimer, ^{
         @try { TakeSnapshot(); } @catch (...) {}
     });
     dispatch_resume(s_snapTimer);
-    NSLog(@"[sys][ESP] snapshot thread started (250ms)");
+    NSLog(@"[sys][ESP] snapshot thread started (200ms, lock-free)");
 }
 
 void StopSnapshot() {
@@ -154,15 +184,13 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
     if (screenWpt <= 0.f || screenHpt <= 0.f) { s_skipReason = "invalid viewport"; return; }
     if (!Hacks::state.esp) { s_skipReason = "master off"; return; }
 
-    std::vector<PawnSnapshot> snapshot;
-    Unity::Vector3 localPos;
-    {
-        std::lock_guard<std::mutex> lk(s_writeMutex);
-        const SnapshotFrame* src = (s_active.load() == 0) ? &s_snapA : &s_snapB;
-        if (!src->valid || src->pawns.empty()) { s_skipReason = "no snapshot"; return; }
-        snapshot = src->pawns;
-        localPos = src->localPos;
-    }
+    int act = s_active.load(std::memory_order_acquire);
+    const SnapFrame* src = (act == 0) ? &s_frameA : &s_frameB;
+    if (src->count <= 0) { s_skipReason = "no snapshot"; return; }
+
+    double now = CACurrentMediaTime();
+    float age = (float)(now - src->captureTime);
+    if (age < 0 || age > 1.0f) age = 0;
 
     const uint32_t playerRed = Pack(255,  40,  40, 230);
     const uint32_t botGreen  = Pack( 40, 230,  80, 220);
@@ -170,14 +198,29 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
 
     int drawn = 0;
     float sampleX = 0, sampleY = 0;
+    int cnt = src->count;
+    Unity::Vector3 localPos = src->localPos;
 
-    for (const auto& ps : snapshot) {
-        Unity::Vector3 sFeet = UnityToUIKit(Unity::WorldToScreen(ps.feetW), screenHpt);
-        Unity::Vector3 sHead = UnityToUIKit(Unity::WorldToScreen(ps.headW), screenHpt);
+    for (int i = 0; i < cnt; i++) {
+        PawnSnap ps = src->pawns[i];
+
+        Unity::Vector3 feetW = {
+            ps.feetW.x + ps.feetVel.x * age,
+            ps.feetW.y + ps.feetVel.y * age,
+            ps.feetW.z + ps.feetVel.z * age,
+        };
+        Unity::Vector3 headW = {
+            ps.headW.x + ps.headVel.x * age,
+            ps.headW.y + ps.headVel.y * age,
+            ps.headW.z + ps.headVel.z * age,
+        };
+
+        Unity::Vector3 sFeet = UnityToUIKit(Unity::WorldToScreen(feetW), screenHpt);
+        Unity::Vector3 sHead = UnityToUIKit(Unity::WorldToScreen(headW), screenHpt);
         if (sFeet.z <= 0 || sHead.z <= 0) continue;
         if (!std::isfinite(sFeet.x) || !std::isfinite(sHead.x)) continue;
-        if (sFeet.x < 0 || sFeet.x > screenWpt) continue;
-        if (sHead.y > screenHpt || sFeet.y < 0) continue;
+        if (sFeet.x < -200 || sFeet.x > screenWpt + 200) continue;
+        if (sHead.y > screenHpt + 200 || sFeet.y < -200) continue;
 
         float boxH = fabsf(sHead.y - sFeet.y);
         if (boxH < 2.f) continue;
@@ -214,13 +257,13 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
     }
 
     static uint64_t lastLogMs = 0;
-    uint64_t now = NowMs();
-    if (now - lastLogMs > 2000ull) {
-        lastLogMs = now;
-        NSLog(@"[KovaHax][ESP] base=0x%lx match=%p size=%zu drawn=%d sample=(%.1f,%.1f)",
+    uint64_t nowMs = NowMs();
+    if (nowMs - lastLogMs > 2000ull) {
+        lastLogMs = nowMs;
+        NSLog(@"[KovaHax][ESP] base=0x%lx match=%p snap=%d drawn=%d age=%.2fs sample=(%.1f,%.1f)",
               (unsigned long)KovaGM::CodmBase(),
               Unity::MatchGamePtr(),
-              snapshot.size(), drawn, sampleX, sampleY);
+              cnt, drawn, age, sampleX, sampleY);
     }
 
     s_skipReason = drawn > 0 ? "ok" : "no visible";
