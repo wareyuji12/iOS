@@ -570,51 +570,6 @@ inline void InitializeProtection() {
             NSLog(@"[sys][MISS] anort %-28s not bound", kImports[i].tag);
         }
     }
-    goto done_rebinds;
-
-    // Dead code below — kept for future when we know this is safe, then expand.
-    uint32_t imgCount = _dyld_image_count();
-    for (uint32_t img = 0; img < imgCount; img++) {
-        const struct mach_header_64* mh =
-            (const struct mach_header_64*)_dyld_get_image_header(img);
-        if (!mh || mh->magic != MH_MAGIC_64) continue;
-        if ((uintptr_t)mh == sKovaSelfBase) continue;
-
-    // Walk EVERY loaded image. Skip only our own dylib + the system libs
-    // we're rebinding into (would create infinite loop on our stubs).
-    uint32_t imgCount = _dyld_image_count();
-    for (uint32_t img = 0; img < imgCount; img++) {
-        const struct mach_header_64* mh =
-            (const struct mach_header_64*)_dyld_get_image_header(img);
-        if (!mh || mh->magic != MH_MAGIC_64) continue;
-        if ((uintptr_t)mh == sKovaSelfBase) continue;  // don't rebind self
-
-        const char* fullPath = _dyld_get_image_name(img);
-        if (!fullPath) continue;
-        const char* base = strrchr(fullPath, '/');
-        base = base ? base + 1 : fullPath;
-
-        // Skip libSystem / Foundation / UIKit — these ARE the targets of
-        // our stubs' forwarding calls. Rebinding them would create loops.
-        if (strncmp(base, "libsystem", 9) == 0) continue;
-        if (strncmp(base, "libdyld",   7) == 0) continue;
-        if (strncmp(base, "libobjc",   7) == 0) continue;
-        if (strncmp(base, "libc++",    6) == 0) continue;
-
-        intptr_t slide = _dyld_get_image_vmaddr_slide(img);
-        int imgSlots = 0;
-        for (int i = 0; i < nImports; i++) {
-            int n = KovaRebindInImage(mh, slide, kImports[i].sym, kImports[i].stub);
-            if (n > 0) imgSlots += n;
-        }
-        if (imgSlots > 0) {
-            totalSlots += imgSlots;
-            imagesHit++;
-            NSLog(@"[sys][OK]   %-28s %d slot(s) cloaked", base, imgSlots);
-        }
-    }
-
-done_rebinds:
     __atomic_store_n(&gKovaHooksInstalled, imagesHit, __ATOMIC_RELEASE);
     __atomic_store_n(&gKovaPatchesApplied, totalSlots, __ATOMIC_RELEASE);
     bool active = (imagesHit >= 1);
