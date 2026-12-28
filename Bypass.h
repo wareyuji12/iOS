@@ -534,42 +534,29 @@ static bool KovaIsImageMappedByName(const char* imageName) {
 }
 
 // ============================================================================
-// Entry: InitializeProtection — SURGICAL anort anti-crash hook only.
+// Entry: InitializeProtection — NO-OP until anti-crash design is proven.
 //
-// Per kemhour: anort has a gettimeofday-based crash watchdog that calls
-// abort() when it sees anomalous timing. Rebind ONLY anort's _gettimeofday
-// import to a time-clamping stub. Everything else (global cloak, dyld enum
-// hooks) is disabled while we isolate the hang source.
+// Previous attempt (anort gettimeofday clamp @ +50ms/call) caused CODM to
+// freeze — anort has internal wait loops based on gettimeofday elapsed.
+// Clamping deltas made anort's loops never complete.
+//
+// Reverting to no-op. All hook logic preserved below but gated behind
+// return. We re-enable targeted hooks only after we understand WHICH call
+// in anort is the one kemhour's anti-crash is protecting.
 // ============================================================================
 inline void InitializeProtection() {
     __atomic_store_n(&gKovaBypassActive, false, __ATOMIC_RELEASE);
-
-    (void)KovaResolve_gettimeofday();
     KovaComputeSelfRange();
+    NSLog(@"[sys][AC] InitializeProtection — NO-OP (anort hook removed to kill freeze)");
     NSLog(@"[sys][AC] self dylib range: 0x%lx + %zu bytes",
           (unsigned long)sKovaSelfBase, sKovaSelfSize);
+    __atomic_store_n(&gKovaBypassActive, true, __ATOMIC_RELEASE);
+    return;
 
-    struct { const char* sym; void* stub; const char* tag; } kImports[] = {
-        { "_gettimeofday", (void*)Kova_gettimeofday_antiabort, "gettimeofday (anti-crash)" },
-    };
-    const int nImports = (int)(sizeof(kImports) / sizeof(kImports[0]));
-
-    NSLog(@"[sys][AC] === surgical anort anti-crash hook ===");
-
+    // dead code kept so the symbols don't vanish — future targeted hook work
+    (void)KovaResolve_gettimeofday();
     int totalSlots = 0;
     int imagesHit = 0;
-
-    // Rebind ONLY in anort — surgical, no global cloak.
-    for (int i = 0; i < nImports; i++) {
-        int n = KovaRebindImport("anort", kImports[i].sym, kImports[i].stub);
-        if (n > 0) {
-            totalSlots += n;
-            imagesHit++;
-            NSLog(@"[sys][OK]   anort %-28s %d slot(s)", kImports[i].tag, n);
-        } else {
-            NSLog(@"[sys][MISS] anort %-28s not bound", kImports[i].tag);
-        }
-    }
     __atomic_store_n(&gKovaHooksInstalled, imagesHit, __ATOMIC_RELEASE);
     __atomic_store_n(&gKovaPatchesApplied, totalSlots, __ATOMIC_RELEASE);
     bool active = (imagesHit >= 1);
