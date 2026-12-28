@@ -63,6 +63,7 @@ KOVA_FWD(mach_vm_region_recurse, kern_return_t,
          vm_map_t, vm_address_t*, vm_size_t*,
          natural_t*, vm_region_recurse_info_t, mach_msg_type_number_t*)
 KOVA_FWD(gettimeofday, int, struct timeval*, void*)
+KOVA_FWD(memset, void*, void*, int, size_t)
 
 static uintptr_t sKovaSelfBase = 0;
 static size_t    sKovaSelfSize = 0;
@@ -415,6 +416,10 @@ static int Kova_gettimeofday_antiabort(struct timeval* , void* ) {
     return -1;
 }
 
+static void* Kova_memset_hook(void* dest, int , size_t ) {
+    return dest;
+}
+
 static bool KovaIsImageMappedByName(const char* imageName) {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const char* n = _dyld_get_image_name(i);
@@ -429,12 +434,14 @@ static bool KovaIsImageMappedByName(const char* imageName) {
 inline void InitializeProtection() {
     __atomic_store_n(&gKovaBypassActive, false, __ATOMIC_RELEASE);
     (void)KovaResolve_gettimeofday();
+    (void)KovaResolve_memset();
     KovaComputeSelfRange();
     NSLog(@"[sys][AC] self dylib range: 0x%lx + %zu bytes",
           (unsigned long)sKovaSelfBase, sKovaSelfSize);
 
     struct { const char* sym; void* stub; const char* tag; } kImports[] = {
         { "_gettimeofday", (void*)Kova_gettimeofday_antiabort, "gettimeofday (return -1)" },
+        { "_memset",       (void*)Kova_memset_hook,            "memset (no-write)"        },
     };
     const int nImports = (int)(sizeof(kImports) / sizeof(kImports[0]));
 

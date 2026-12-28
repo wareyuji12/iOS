@@ -33,6 +33,13 @@ void Tick(float screenWpt, float screenHpt) {
         s_skipReason = "offsets unresolved";
         return;
     }
+    if (!Unity::InMatch()) {
+        s_skipReason = "not in match";
+        return;
+    }
+    if (!Hacks::state.esp) {
+        Unity::BeginFrame(screenWpt, screenHpt);
+    }
 
     void* local = Unity::LocalPlayer();
     if (!local) { s_skipReason = "no local"; return; }

@@ -23,6 +23,8 @@ struct State {
     int  aimTarget = 0;
     float aimFov = 150.f;
     float aim = 50.f;
+
+    bool watermark = true;
 };
 
 extern State state;

@@ -3,35 +3,14 @@
 #import "KovaMenu.h"
 #import "KovaSecureContainer.h"
 #import <QuartzCore/QuartzCore.h>
-
-@interface KovaEdgeSwipeGR : UIPanGestureRecognizer
-@property (nonatomic, assign) BOOL fromLeftEdge;
-@end
-@implementation KovaEdgeSwipeGR
-- (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
-    UITouch *t = [touches anyObject];
-    CGPoint p = [t locationInView:self.view];
-    CGFloat w = self.view.bounds.size.width;
-    _fromLeftEdge = (p.x < 24);
-    BOOL fromRight = (p.x > w - 24);
-    if (!_fromLeftEdge && !fromRight) { self.state = UIGestureRecognizerStateFailed; return; }
-    [super touchesBegan:touches withEvent:event];
-}
-@end
+#include <algorithm>
 
 @interface KovaWindow : UIWindow
 @property (nonatomic, weak) UIView *menuRef;
-@property (nonatomic, weak) UIView *fabRef;
 @end
 
 @implementation KovaWindow
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    if (_fabRef && !_fabRef.hidden) {
-        CGPoint fp = [_fabRef convertPoint:point fromView:self];
-        if ([_fabRef pointInside:fp withEvent:event]) {
-            return [_fabRef hitTest:fp withEvent:event];
-        }
-    }
     if (_menuRef && !_menuRef.hidden) {
         CGPoint mp = [_menuRef convertPoint:point fromView:self];
         if ([_menuRef pointInside:mp withEvent:event]) {
@@ -53,9 +32,10 @@
 }
 @end
 
-@interface KovaOverlay ()
+@interface KovaOverlay () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) KovaWindow *window;
-@property (nonatomic, strong) UIView *fab;
+@property (nonatomic, strong) NSHashTable<UIView *> *attachedViews;
+@property (nonatomic, assign) CFTimeInterval lastToggleTime;
 @property (nonatomic, assign, readwrite) BOOL visible;
 @end
 
@@ -68,11 +48,56 @@
     return g;
 }
 
+- (instancetype)init {
+    self = [super init];
+    if (!self) return nil;
+    _attachedViews = [NSHashTable weakObjectsHashTable];
+    _lastToggleTime = 0;
+    return self;
+}
+
 - (void)bootAllowingNoScene:(BOOL)allowNoScene { (void)allowNoScene; [self boot]; }
 
 - (void)boot {
     if (_window) return;
     dispatch_async(dispatch_get_main_queue(), ^{ [self attachWindow]; });
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g
+shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    (void)g; (void)other;
+    return YES;
+}
+
+- (void)attachThreeFingerTapToView:(UIView *)view {
+    if (!view || [_attachedViews containsObject:view]) return;
+    [_attachedViews addObject:view];
+
+    UITapGestureRecognizer *tap3 = [[UITapGestureRecognizer alloc]
+        initWithTarget:self action:@selector(onThreeFingerTap:)];
+    tap3.numberOfTouchesRequired = 3;
+    tap3.numberOfTapsRequired    = 1;
+    tap3.cancelsTouchesInView    = NO;
+    tap3.delaysTouchesBegan      = NO;
+    tap3.delaysTouchesEnded      = NO;
+    tap3.delegate                = self;
+    [view addGestureRecognizer:tap3];
+}
+
+- (void)attachTapToGameWindows {
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+            if (![s isKindOfClass:[UIWindowScene class]]) continue;
+            UIWindowScene *ws = (UIWindowScene *)s;
+            for (UIWindow *w in ws.windows) {
+                if (w != _window) [self attachThreeFingerTapToView:w];
+            }
+        }
+    } else {
+        for (UIWindow *w in [UIApplication sharedApplication].windows) {
+            if (w != _window) [self attachThreeFingerTapToView:w];
+        }
+    }
 }
 
 - (void)attachWindow {
@@ -120,63 +145,45 @@
     [esp start];
 
     KovaMenu *menu = [KovaMenu shared];
+    CGSize bsz = secure.contentView.bounds.size;
+    CGFloat mw = std::min((CGFloat)560.0, bsz.width - 24.0);
+    CGFloat mh = std::min((CGFloat)340.0, bsz.height - 24.0);
+    menu.frame = CGRectMake((bsz.width - mw) * 0.5, (bsz.height - mh) * 0.5, mw, mh);
+    menu.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
+                            UIViewAutoresizingFlexibleRightMargin |
+                            UIViewAutoresizingFlexibleTopMargin |
+                            UIViewAutoresizingFlexibleBottomMargin;
     [secure.contentView addSubview:menu];
     _window.menuRef = menu;
+    [menu show];
 
-    KovaEdgeSwipeGR *swipe = [[KovaEdgeSwipeGR alloc]
-        initWithTarget:self action:@selector(onEdgeSwipe:)];
-    swipe.maximumNumberOfTouches = 1;
-    [vc.view addGestureRecognizer:swipe];
+    [self attachThreeFingerTapToView:menu];
+    [self attachTapToGameWindows];
 
-    _fab = [[UIView alloc] initWithFrame:CGRectMake(24, frame.size.height - 80, 56, 56)];
-    _fab.backgroundColor = [UIColor colorWithRed:0.9 green:0.12 blue:0.12 alpha:0.9];
-    _fab.layer.cornerRadius = 28;
-    _fab.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.6].CGColor;
-    _fab.layer.borderWidth = 2;
-    _fab.layer.shadowColor = UIColor.blackColor.CGColor;
-    _fab.layer.shadowOpacity = 0.4;
-    _fab.layer.shadowRadius = 6;
-    _fab.layer.shadowOffset = CGSizeMake(0, 2);
-    _fab.userInteractionEnabled = YES;
-    _fab.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleRightMargin;
-
-    UILabel *tag = [[UILabel alloc] initWithFrame:_fab.bounds];
-    tag.text = @"K";
-    tag.textColor = UIColor.whiteColor;
-    tag.textAlignment = NSTextAlignmentCenter;
-    tag.font = [UIFont systemFontOfSize:24 weight:UIFontWeightBold];
-    tag.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [_fab addSubview:tag];
-
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
-        initWithTarget:self action:@selector(fabTapped)];
-    [_fab addGestureRecognizer:tap];
-    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc]
-        initWithTarget:self action:@selector(fabDragged:)];
-    [_fab addGestureRecognizer:pan];
-
-    [secure.contentView addSubview:_fab];
-    _window.fabRef = _fab;
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self selector:@selector(onWindowChanged:) name:UIWindowDidBecomeVisibleNotification object:nil];
+    [nc addObserver:self selector:@selector(onWindowChanged:) name:UIWindowDidBecomeKeyNotification object:nil];
 
     _visible = YES;
-    NSLog(@"[sys][UI] overlay attached scene=%@ size=%@",
+    NSLog(@"[sys][UI] overlay attached (3-finger tap toggle, menu open) scene=%@ size=%@",
           scene, NSStringFromCGRect(frame));
 }
 
-- (void)fabTapped { [[KovaMenu shared] toggle]; }
-
-- (void)onEdgeSwipe:(KovaEdgeSwipeGR*)g {
-    if (g.state != UIGestureRecognizerStateBegan) return;
-    [[KovaMenu shared] toggle];
+- (void)onWindowChanged:(NSNotification *)n {
+    UIWindow *w = [n.object isKindOfClass:[UIWindow class]] ? (UIWindow *)n.object : nil;
+    if (w && w != _window) {
+        [self attachThreeFingerTapToView:w];
+    } else {
+        [self attachTapToGameWindows];
+    }
 }
 
-- (void)fabDragged:(UIPanGestureRecognizer*)g {
-    CGPoint tr = [g translationInView:_fab.superview];
-    [g setTranslation:CGPointMake(0, 0) inView:_fab.superview];
-    CGRect f = _fab.frame;
-    f.origin.x += tr.x;
-    f.origin.y += tr.y;
-    _fab.frame = f;
+- (void)onThreeFingerTap:(UITapGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateEnded) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - _lastToggleTime < 0.25) return;
+    _lastToggleTime = now;
+    [[KovaMenu shared] toggle];
 }
 
 - (void)show   { _visible = YES; _window.hidden = NO; }

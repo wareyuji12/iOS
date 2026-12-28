@@ -1,12 +1,8 @@
-# Build artifacts
 .theos/
 packages/
-obj/
-build.log
-
-# Extracted binaries (large, local only)
-Game/_bin/
-
-# macOS / editor junk
+*.deb
+*.dylib
+dump*.cs
+*.ipa
+*.i64
 .DS_Store
-*.swp

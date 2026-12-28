@@ -350,12 +350,7 @@ typedef NS_ENUM(NSInteger, KovaTab) {
 
         case KovaTabMisc: {
             [self buildSection:@"Overlay" inParent:_content atY:y]; y += 20;
-            UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(12, y, _content.bounds.size.width - 24, 20)];
-            note.text = @"nothing yet";
-            note.textColor = [UIColor colorWithWhite:1 alpha:0.5];
-            note.font = [UIFont systemFontOfSize:12];
-            [_content addSubview:note];
-            y += 26;
+            [self buildSwitch:@"Watermark" bind:&Hacks::state.watermark key:@"misc.watermark" into:_content atY:y]; y += 36;
         } break;
     }
     _content.contentSize = CGSizeMake(_content.bounds.size.width, y + 12);
@@ -376,7 +371,7 @@ typedef NS_ENUM(NSInteger, KovaTab) {
 }
 
 - (void)toggle { if (_isOpen) [self hide]; else [self show]; }
-- (void)show   { _isOpen = YES; if (_activeTabIndex == KovaTabMemory) [self rebuildActivePage]; self.hidden = NO; [_menuView.superview bringSubviewToFront:_menuView]; }
+- (void)show   { _isOpen = YES; if (_activeTabIndex == KovaTabMemory) [self rebuildActivePage]; self.hidden = NO; [self.superview bringSubviewToFront:self]; }
 - (void)hide   { _isOpen = NO; self.hidden = YES; }
 
 @end

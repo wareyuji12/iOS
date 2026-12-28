@@ -10,18 +10,16 @@
 struct KovaVec2 { float x, y; };
 
 @interface KovaESPView ()
-@property (nonatomic, strong) CAShapeLayer *shapeLayer;
 @property (nonatomic, strong) CAShapeLayer *fovLayer;
-@property (nonatomic, strong) NSArray<CAShapeLayer*> *espLayers;
-@property (nonatomic, strong) NSArray<UIColor*>      *espColors;
+@property (nonatomic, strong) UIView       *watermarkView;
+@property (nonatomic, strong) UILabel      *watermarkLabel;
 @property (nonatomic, strong) NSMutableArray<CATextLayer*>  *textPool;
-@property (nonatomic, strong) NSMutableArray<CAShapeLayer*> *healthPool;
+@property (nonatomic, strong) NSMutableArray<CAShapeLayer*> *fillPool;
 @property (nonatomic, strong) NSMutableArray<CAShapeLayer*> *strokePool;
 @property (nonatomic, assign) int textUsed;
-@property (nonatomic, assign) int healthUsed;
+@property (nonatomic, assign) int fillUsed;
 @property (nonatomic, assign) int strokeUsed;
 @property (nonatomic, strong) UIFont *labelFont;
-@property (nonatomic, strong) NSDictionary *labelAttributes;
 @property (nonatomic, strong) CADisplayLink *displayLink;
 @end
 
@@ -43,14 +41,6 @@ struct KovaVec2 { float x, y; };
     self.backgroundColor = UIColor.clearColor;
     self.userInteractionEnabled = NO;
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.layer.drawsAsynchronously = YES;
-
-    _shapeLayer = [CAShapeLayer layer];
-    _shapeLayer.fillColor   = UIColor.clearColor.CGColor;
-    _shapeLayer.strokeColor = [UIColor colorWithRed:0.9 green:0.12 blue:0.12 alpha:0.87].CGColor;
-    _shapeLayer.lineJoin    = kCALineJoinRound;
-    _shapeLayer.lineWidth   = 2.0;
-    [self.layer addSublayer:_shapeLayer];
 
     _fovLayer = [CAShapeLayer layer];
     _fovLayer.fillColor   = UIColor.clearColor.CGColor;
@@ -59,43 +49,84 @@ struct KovaVec2 { float x, y; };
     _fovLayer.hidden      = YES;
     [self.layer addSublayer:_fovLayer];
 
-    NSArray<UIColor*> *colors = @[
-        [UIColor colorWithRed:0.9 green:0.12 blue:0.12 alpha:0.9],
-        [UIColor colorWithRed:0.95 green:0.55 blue:0.05 alpha:0.9],
-        [UIColor colorWithRed:0.95 green:0.95 blue:0.0 alpha:0.9],
-        [UIColor colorWithRed:0.12 green:0.9 blue:0.4 alpha:0.9],
-        [UIColor colorWithWhite:1.0 alpha:0.8]
-    ];
-    NSMutableArray *layers = [NSMutableArray array];
-    for (UIColor *c in colors) {
-        CAShapeLayer *l = [CAShapeLayer layer];
-        l.fillColor   = UIColor.clearColor.CGColor;
-        l.strokeColor = c.CGColor;
-        l.lineWidth   = 2.0;
-        [self.layer addSublayer:l];
-        [layers addObject:l];
-    }
-    _espLayers = [layers copy];
-    _espColors = colors;
-
     _textPool   = [NSMutableArray array];
-    _healthPool = [NSMutableArray array];
+    _fillPool   = [NSMutableArray array];
     _strokePool = [NSMutableArray array];
-    _textUsed = 0;
-    _healthUsed = 0;
+    _textUsed   = 0;
+    _fillUsed   = 0;
     _strokeUsed = 0;
 
     _labelFont = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightMedium];
-    _labelAttributes = @{
-        NSFontAttributeName: _labelFont,
-        NSForegroundColorAttributeName: UIColor.whiteColor
-    };
+
+    [self setupWatermark];
     return self;
+}
+
+- (void)setupWatermark {
+    UIColor *glowRed = [UIColor colorWithRed:0.95 green:0.16 blue:0.24 alpha:1.0];
+
+    _watermarkView = [[UIView alloc] initWithFrame:CGRectMake(0, 10, 152, 30)];
+    _watermarkView.userInteractionEnabled = NO;
+    _watermarkView.backgroundColor = [UIColor colorWithWhite:0.06 alpha:0.82];
+    _watermarkView.layer.cornerRadius = 15.0;
+    _watermarkView.layer.borderWidth = 1.2;
+    _watermarkView.layer.borderColor = [glowRed colorWithAlphaComponent:0.85].CGColor;
+    _watermarkView.layer.shadowColor = glowRed.CGColor;
+    _watermarkView.layer.shadowOpacity = 0.9;
+    _watermarkView.layer.shadowRadius = 11.0;
+    _watermarkView.layer.shadowOffset = CGSizeZero;
+    _watermarkView.layer.masksToBounds = NO;
+
+    CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"shadowRadius"];
+    pulse.fromValue = @(8.0);
+    pulse.toValue   = @(15.0);
+    pulse.duration  = 1.6;
+    pulse.autoreverses = YES;
+    pulse.repeatCount  = HUGE_VALF;
+    pulse.removedOnCompletion = NO;
+    [_watermarkView.layer addAnimation:pulse forKey:@"kovaGlow"];
+
+    _watermarkLabel = [[UILabel alloc] initWithFrame:_watermarkView.bounds];
+    _watermarkLabel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _watermarkLabel.textAlignment = NSTextAlignmentCenter;
+    _watermarkLabel.attributedText = [[NSAttributedString alloc]
+        initWithString:@" KOVA iOS "
+            attributes:@{
+                NSFontAttributeName: [UIFont systemFontOfSize:14.0 weight:UIFontWeightHeavy],
+                NSForegroundColorAttributeName: UIColor.whiteColor,
+                NSKernAttributeName: @(1.6)
+            }];
+    _watermarkLabel.layer.shadowColor = glowRed.CGColor;
+    _watermarkLabel.layer.shadowOpacity = 0.95;
+    _watermarkLabel.layer.shadowRadius = 6.0;
+    _watermarkLabel.layer.shadowOffset = CGSizeZero;
+    [_watermarkView addSubview:_watermarkLabel];
+
+    _watermarkView.hidden = !Hacks::state.watermark;
+    [self addSubview:_watermarkView];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (_watermarkView) {
+        CGSize sz = self.bounds.size;
+        CGFloat topY = 10.0;
+        if (@available(iOS 11.0, *)) {
+            CGFloat safeTop = self.safeAreaInsets.top;
+            if (safeTop > 20.0 && sz.height > sz.width) topY = safeTop + 4.0;
+        }
+        _watermarkView.frame = CGRectMake((sz.width - 152.0) * 0.5, topY, 152.0, 30.0);
+    }
 }
 
 - (void)start {
     if (_displayLink) return;
     _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
+    if (@available(iOS 15.0, *)) {
+        _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(24, 30, 30);
+    } else {
+        _displayLink.preferredFramesPerSecond = 30;
+    }
     [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 
@@ -106,7 +137,7 @@ struct KovaVec2 { float x, y; };
 
 static inline void KovaDraw_Box(CGMutablePathRef path, KovaVec2 center, KovaVec2 size, int cornerStyle) {
     CGRect r = CGRectMake(center.x - size.x * 0.5f, center.y, size.x, size.y);
-    if (cornerStyle > 0) {
+    if (cornerStyle > 0 && r.size.width >= 6.0 && r.size.height >= 6.0) {
         CGFloat radius = 3.0;
         CGPathRef sub = CGPathCreateWithRoundedRect(r, radius, radius, NULL);
         CGPathAddPath(path, NULL, sub);
@@ -130,7 +161,7 @@ static inline void KovaDraw_Circle(CGMutablePathRef path, float cx, float cy, fl
     CATextLayer *t = nil;
     if (_textUsed < (int)_textPool.count) {
         t = _textPool[_textUsed];
-        t.hidden = NO;
+        if (t.hidden) t.hidden = NO;
     } else {
         t = [CATextLayer layer];
         t.contentsScale = UIScreen.mainScreen.scale;
@@ -145,18 +176,18 @@ static inline void KovaDraw_Circle(CGMutablePathRef path, float cx, float cy, fl
     return t;
 }
 
-- (CAShapeLayer*)grabHealth {
+- (CAShapeLayer*)grabFill {
     CAShapeLayer *l = nil;
-    if (_healthUsed < (int)_healthPool.count) {
-        l = _healthPool[_healthUsed];
-        l.hidden = NO;
+    if (_fillUsed < (int)_fillPool.count) {
+        l = _fillPool[_fillUsed];
+        if (l.hidden) l.hidden = NO;
     } else {
         l = [CAShapeLayer layer];
         l.strokeColor = UIColor.clearColor.CGColor;
         [self.layer addSublayer:l];
-        [_healthPool addObject:l];
+        [_fillPool addObject:l];
     }
-    _healthUsed++;
+    _fillUsed++;
     return l;
 }
 
@@ -164,7 +195,7 @@ static inline void KovaDraw_Circle(CGMutablePathRef path, float cx, float cy, fl
     CAShapeLayer *l = nil;
     if (_strokeUsed < (int)_strokePool.count) {
         l = _strokePool[_strokeUsed];
-        l.hidden = NO;
+        if (l.hidden) l.hidden = NO;
     } else {
         l = [CAShapeLayer layer];
         l.fillColor = UIColor.clearColor.CGColor;
@@ -178,7 +209,7 @@ static inline void KovaDraw_Circle(CGMutablePathRef path, float cx, float cy, fl
 
 - (void)parkRestOfPools {
     for (int i = _textUsed;   i < (int)_textPool.count;   i++) _textPool[i].hidden = YES;
-    for (int i = _healthUsed; i < (int)_healthPool.count; i++) _healthPool[i].hidden = YES;
+    for (int i = _fillUsed;   i < (int)_fillPool.count;   i++) _fillPool[i].hidden = YES;
     for (int i = _strokeUsed; i < (int)_strokePool.count; i++) _strokePool[i].hidden = YES;
 }
 
@@ -196,6 +227,11 @@ struct StrokeBatch {
     CGMutablePathRef path;
 };
 
+struct FillBatch {
+    uint32_t rgba;
+    CGMutablePathRef path;
+};
+
 static CGMutablePathRef GetStrokeBatchPath(std::vector<StrokeBatch>& batches,
                                            uint32_t rgba, float thickness) {
     for (auto& b : batches) {
@@ -206,73 +242,86 @@ static CGMutablePathRef GetStrokeBatchPath(std::vector<StrokeBatch>& batches,
     return p;
 }
 
+static CGMutablePathRef GetFillBatchPath(std::vector<FillBatch>& batches, uint32_t rgba) {
+    for (auto& b : batches) {
+        if (b.rgba == rgba) return b.path;
+    }
+    CGMutablePathRef p = CGPathCreateMutable();
+    batches.push_back({rgba, p});
+    return p;
+}
+
 - (void)tick {
     const CGSize sz = self.bounds.size;
     if (sz.width <= 0 || sz.height <= 0) return;
 
-    const bool anyActive = Hacks::state.esp || Hacks::state.aimbot;
-    if (!anyActive) {
-        if (_shapeLayer.path) _shapeLayer.path = nil;
-        if (!_fovLayer.hidden) _fovLayer.hidden = YES;
-        _textUsed = 0; _healthUsed = 0; _strokeUsed = 0;
-        [self parkRestOfPools];
-        return;
+    const bool showWm = Hacks::state.watermark;
+    if (_watermarkView && _watermarkView.hidden == showWm) {
+        _watermarkView.hidden = !showWm;
     }
 
-    static CFTimeInterval lastEnum = 0;
-    CFTimeInterval now = CACurrentMediaTime();
-    if (now - lastEnum < 0.033) {
-        if (Hacks::state.aimbot) Aimbot::Tick((float)sz.width, (float)sz.height);
+    const bool anyActive = Hacks::state.esp || Hacks::state.aimbot;
+    if (!anyActive) {
+        if (!_fovLayer.hidden) _fovLayer.hidden = YES;
+        if (_textUsed || _fillUsed || _strokeUsed) {
+            _textUsed = 0; _fillUsed = 0; _strokeUsed = 0;
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            [self parkRestOfPools];
+            [CATransaction commit];
+        }
         return;
     }
-    lastEnum = now;
 
     Unity::ThreadAttach();
 
-    Aimbot::Tick((float)sz.width, (float)sz.height);
+    if (Hacks::state.esp) {
+        ESP::Collect(_prims, (float)sz.width, (float)sz.height);
+    } else {
+        _prims.clear();
+    }
 
-    ESP::Collect(_prims, (float)sz.width, (float)sz.height);
+    if (Hacks::state.aimbot) {
+        Aimbot::Tick((float)sz.width, (float)sz.height);
+    }
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
 
-    std::vector<StrokeBatch> batches;
-    CGMutablePathRef circlePath = CGPathCreateMutable();
+    std::vector<StrokeBatch> strokeBatches;
+    std::vector<FillBatch>   fillBatches;
     _textUsed   = 0;
-    _healthUsed = 0;
+    _fillUsed   = 0;
     _strokeUsed = 0;
 
     for (auto const& p : _prims) {
         switch (p.kind) {
             case ESP::PRIM_BOX: {
-                CGMutablePathRef sp = GetStrokeBatchPath(batches, p.rgba, p.thickness > 0 ? p.thickness : 2.0f);
+                CGMutablePathRef sp = GetStrokeBatchPath(strokeBatches, p.rgba, p.thickness > 0 ? p.thickness : 2.0f);
                 KovaVec2 center = { p.x + p.w * 0.5f, p.y };
                 KovaVec2 size   = { p.w, p.h };
                 KovaDraw_Box(sp, center, size, 1);
             } break;
             case ESP::PRIM_LINE: {
-                CGMutablePathRef sp = GetStrokeBatchPath(batches, p.rgba, p.thickness > 0 ? p.thickness : 1.4f);
+                CGMutablePathRef sp = GetStrokeBatchPath(strokeBatches, p.rgba, p.thickness > 0 ? p.thickness : 1.4f);
                 KovaDraw_Line(sp, {p.x, p.y}, {p.w, p.h});
             } break;
             case ESP::PRIM_RECTFILL: {
-                CAShapeLayer *l = [self grabHealth];
-                l.fillColor = UnpackColor(p.rgba).CGColor;
-                CGMutablePathRef hp = CGPathCreateMutable();
-                CGPathAddRect(hp, NULL, CGRectMake(p.x, p.y, p.w, p.h));
-                l.path = hp;
-                CGPathRelease(hp);
+                CGMutablePathRef fp = GetFillBatchPath(fillBatches, p.rgba);
+                CGPathAddRect(fp, NULL, CGRectMake(p.x, p.y, p.w, p.h));
             } break;
             case ESP::PRIM_TEXT: {
                 CATextLayer *t = [self grabText];
-                t.string = [NSString stringWithUTF8String:p.text] ?: @"";
+                NSString *newStr = [NSString stringWithUTF8String:p.text] ?: @"";
+                if (![t.string isEqual:newStr]) t.string = newStr;
                 t.foregroundColor = UnpackColor(p.rgba).CGColor;
-                CGFloat w = 110, h = 14;
+                CGFloat w = 130, h = 14;
                 t.frame = CGRectMake(p.x - w * 0.5, p.y, w, h);
             } break;
         }
     }
 
-    for (auto& b : batches) {
+    for (auto& b : strokeBatches) {
         CAShapeLayer *l = [self grabStroke];
         l.strokeColor = UnpackColor(b.rgba).CGColor;
         l.lineWidth   = b.thickness;
@@ -280,15 +329,23 @@ static CGMutablePathRef GetStrokeBatchPath(std::vector<StrokeBatch>& batches,
         CGPathRelease(b.path);
     }
 
+    for (auto& b : fillBatches) {
+        CAShapeLayer *l = [self grabFill];
+        l.fillColor = UnpackColor(b.rgba).CGColor;
+        l.path      = b.path;
+        CGPathRelease(b.path);
+    }
+
     if (Aimbot::FovVisible()) {
+        CGMutablePathRef circlePath = CGPathCreateMutable();
         float r = Aimbot::FovRadius();
         KovaDraw_Circle(circlePath, sz.width * 0.5f, sz.height * 0.5f, r);
         _fovLayer.path = circlePath;
+        CGPathRelease(circlePath);
         _fovLayer.hidden = NO;
-    } else {
+    } else if (!_fovLayer.hidden) {
         _fovLayer.hidden = YES;
     }
-    CGPathRelease(circlePath);
 
     [self parkRestOfPools];
     [CATransaction commit];

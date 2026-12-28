@@ -6,7 +6,11 @@
 #import <dlfcn.h>
 #include <cstring>
 #include <cmath>
+#include <cctype>
 #include <atomic>
+#include <unordered_map>
+#include <vector>
+#include <string>
 #include <mach/mach_time.h>
 
 namespace Unity {
@@ -19,12 +23,24 @@ typedef int32_t  (*InstGetI32_t)(void*, Il2CppMethodInfo*);
 typedef uint32_t (*InstGetU32_t)(void*, Il2CppMethodInfo*);
 typedef bool     (*InstGetBool_t)(void*, Il2CppMethodInfo*);
 typedef Vector3  (*InstGetVec3_t)(void*, Il2CppMethodInfo*);
+typedef void     (*TransformInternalGetPos_t)(void*, Vector3*, Il2CppMethodInfo*);
+typedef void*    (*TransformGetChild_t)(void*, int32_t, Il2CppMethodInfo*);
+typedef void*    (*AnimatorGetBone_t)(void*, int32_t, Il2CppMethodInfo*);
 typedef Vector3  (*W2S_direct_t)(void*, Vector3, Il2CppMethodInfo*);
 typedef void     (*W2S_internal_t)(void*, Vector3*, bool, Vector3*, Il2CppMethodInfo*);
+
+struct Matrix4x4 { float m[16]; };
+typedef void (*CameraInternalGetMat_t)(void*, Matrix4x4*, Il2CppMethodInfo*);
 
 static std::atomic<float> s_uiW{0.f};
 static std::atomic<float> s_uiH{0.f};
 static std::atomic<float> s_uiScale{0.f};
+
+static Matrix4x4 s_frameVP{};
+static bool      s_frameHasVP = false;
+static float     s_frameUiW = 0.f;
+static float     s_frameUiH = 0.f;
+static int       s_frameResolves = 0;
 
 static void RefreshScreenMetrics() {
     if ([NSThread isMainThread]) {
@@ -142,13 +158,41 @@ static inline bool SaneUnityObject(void* obj) {
     return SanePointer(klass) && cached != nullptr;
 }
 
-bool InMatch() {
-    if (!Ready()) { s_lastMatchGame = nullptr; return false; }
-    void* fn = Fn(Offsets::table.GamePlay_get_MatchGame);
-    if (!fn) { s_lastMatchGame = nullptr; return false; }
-    void* g = ((StaticGetObj_t)fn)(nullptr);
-    s_lastMatchGame = SanePointer(g) ? g : nullptr;
-    return s_lastMatchGame != nullptr;
+struct CachedPawn {
+    void*   meshPtr       = nullptr;
+    void*   playerInfoPtr = nullptr;
+    void*   rootTransform = nullptr;
+    void*   bones[BONE_COUNT] = {};
+    bool    bonesResolved = false;
+    bool    hasTeam       = false;
+    int32_t teamId        = -1;
+    bool    hasName       = false;
+    char    name[64]      = {};
+};
+
+static std::unordered_map<void*, CachedPawn> s_pawnCache;
+
+void ClearFrameCaches() {
+    s_pawnCache.clear();
+    s_frameHasVP = false;
+}
+
+static bool ReadIl2CppStringUtf8(void* strObj, char* outBuf, size_t outCap) {
+    if (!outBuf || outCap == 0) return false;
+    outBuf[0] = '\0';
+    if (!SanePointer(strObj)) return false;
+    int32_t len = SafeRead<int32_t>(strObj, 0x10, 0);
+    if (len <= 0 || len > 96) return false;
+    char16_t u16[97] = {};
+    if (!KovaGM::ReadBytes((uintptr_t)strObj + 0x14, u16, (size_t)len * sizeof(char16_t))) {
+        return false;
+    }
+    NSString *s = [[NSString alloc] initWithCharacters:(const unichar*)u16 length:(NSUInteger)len];
+    if (!s || s.length == 0) return false;
+    const char* utf8 = s.UTF8String;
+    if (!utf8 || !utf8[0]) return false;
+    std::snprintf(outBuf, outCap, "%s", utf8);
+    return true;
 }
 
 static inline void NoteSuccess() { s_failStreak.store(0); }
@@ -161,10 +205,124 @@ static inline void NoteFailure() {
     }
 }
 
+bool InMatch() {
+    if (!Ready()) {
+        if (s_lastMatchGame) { s_lastMatchGame = nullptr; ClearFrameCaches(); }
+        return false;
+    }
+    void* fn = Fn(Offsets::table.GamePlay_get_MatchGame);
+    if (!fn) {
+        if (s_lastMatchGame) { s_lastMatchGame = nullptr; ClearFrameCaches(); }
+        return false;
+    }
+    void* g = ((StaticGetObj_t)fn)(nullptr);
+    if (!SanePointer(g)) {
+        if (s_lastMatchGame) { s_lastMatchGame = nullptr; ClearFrameCaches(); }
+        return false;
+    }
+    if (SafeRead<bool>(g, Offsets::table.BaseGame_IsInShutDown, true)) {
+        if (s_lastMatchGame) { s_lastMatchGame = nullptr; ClearFrameCaches(); }
+        return false;
+    }
+    void* pMain = Fn(Offsets::table.Camera_get_main);
+    void* cam = pMain ? ((StaticGetObj_t)pMain)(nullptr) : nullptr;
+    if (!SaneUnityObject(cam)) {
+        if (s_lastMatchGame) { s_lastMatchGame = nullptr; ClearFrameCaches(); }
+        return false;
+    }
+    if (g != s_lastMatchGame) {
+        ClearFrameCaches();
+        s_lastMatchGame = g;
+    }
+    return true;
+}
+
+bool BeginFrame(float uiW, float uiH) {
+    s_frameHasVP = false;
+    s_frameResolves = 0;
+    s_frameUiW = uiW;
+    s_frameUiH = uiH;
+    RefreshScreenMetrics();
+
+    if (!InMatch() || uiW <= 0.f || uiH <= 0.f) return false;
+
+    void* pMain = Fn(Offsets::table.Camera_get_main);
+    void* cam = pMain ? ((StaticGetObj_t)pMain)(nullptr) : nullptr;
+    if (!SaneUnityObject(cam)) return false;
+
+    void* pGetV = Fn(Offsets::table.Camera_INTERNAL_get_V);
+    void* pGetP = Fn(Offsets::table.Camera_INTERNAL_get_P);
+    if (!pGetV || !pGetP) return false;
+
+    Matrix4x4 V{}, P{};
+    ((CameraInternalGetMat_t)pGetV)(cam, &V, nullptr);
+    ((CameraInternalGetMat_t)pGetP)(cam, &P, nullptr);
+
+    Matrix4x4 VP{};
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            float sum = 0.f;
+            for (int k = 0; k < 4; ++k) {
+                sum += P.m[k * 4 + row] * V.m[col * 4 + k];
+            }
+            if (!std::isfinite(sum)) return false;
+            VP.m[col * 4 + row] = sum;
+        }
+    }
+
+    float traceCheck = fabsf(VP.m[0]) + fabsf(VP.m[5]) + fabsf(VP.m[10]) + fabsf(VP.m[15]);
+    if (traceCheck < 1e-5f) return false;
+
+    s_frameVP = VP;
+    s_frameHasVP = true;
+    NoteSuccess();
+    return true;
+}
+
+bool ProjectUIKit(Vector3 world, float screenWpt, float screenHpt, Vector3& outUIKit) {
+    if (s_frameHasVP && screenWpt > 0.f && screenHpt > 0.f) {
+        const float* m = s_frameVP.m;
+        float cx = m[0]*world.x + m[4]*world.y + m[8]*world.z  + m[12];
+        float cy = m[1]*world.x + m[5]*world.y + m[9]*world.z  + m[13];
+        float cw = m[3]*world.x + m[7]*world.y + m[11]*world.z + m[15];
+        if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(cw) || cw <= 0.01f) {
+            return false;
+        }
+        float invW = 1.0f / cw;
+        float ndcX = cx * invW;
+        float ndcY = cy * invW;
+        outUIKit.x = (ndcX * 0.5f + 0.5f) * screenWpt;
+        outUIKit.y = (0.5f - ndcY * 0.5f) * screenHpt;
+        outUIKit.z = cw;
+        return std::isfinite(outUIKit.x) && std::isfinite(outUIKit.y);
+    }
+
+    Vector3 s = WorldToScreen(world);
+    if (s.z <= 0.f || !std::isfinite(s.x) || !std::isfinite(s.y)) return false;
+    outUIKit = { s.x, screenHpt - s.y, s.z };
+    return true;
+}
+
 Vector3 WorldToScreen(Vector3 world) {
     Vector3 sentinel{0, 0, -1};
     if (!Ready()) return sentinel;
     RefreshScreenMetrics();
+
+    if (s_frameHasVP && s_frameUiW > 0.f && s_frameUiH > 0.f) {
+        const float* m = s_frameVP.m;
+        float cx = m[0]*world.x + m[4]*world.y + m[8]*world.z  + m[12];
+        float cy = m[1]*world.x + m[5]*world.y + m[9]*world.z  + m[13];
+        float cw = m[3]*world.x + m[7]*world.y + m[11]*world.z + m[15];
+        if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(cw) || cw <= 0.01f) {
+            return sentinel;
+        }
+        float invW = 1.0f / cw;
+        return {
+            (cx * invW * 0.5f + 0.5f) * s_frameUiW,
+            (cy * invW * 0.5f + 0.5f) * s_frameUiH,
+            cw
+        };
+    }
 
     void* pMain = Fn(Offsets::table.Camera_get_main);
     if (!pMain) return sentinel;
@@ -215,6 +373,26 @@ Vector3 WorldToScreen(Vector3 world) {
     return out;
 }
 
+static inline CachedPawn& GetCachedPawn(void* player) {
+    CachedPawn& entry = s_pawnCache[player];
+    void* pi = SafeRead<void*>(player, Offsets::table.Pawn_m_PlayerInfo);
+    if (pi != entry.playerInfoPtr) {
+        entry.playerInfoPtr = pi;
+        entry.hasTeam = false;
+        entry.hasName = false;
+    }
+    void* mesh = SafeRead<void*>(player, Offsets::table.Pawn_m_Mesh);
+    if (!SaneUnityObject(mesh)) {
+        mesh = SafeRead<void*>(player, Offsets::table.Pawn_m_ModelRoot);
+    }
+    if (mesh != entry.meshPtr) {
+        entry.meshPtr = mesh;
+        entry.bonesResolved = false;
+        std::memset(entry.bones, 0, sizeof(entry.bones));
+    }
+    return entry;
+}
+
 void* LocalPlayer() {
     if (!Ready()) return nullptr;
     void* fn = Fn(Offsets::table.GamePlay_get_LocalPawn);
@@ -225,27 +403,220 @@ void* LocalPlayer() {
 
 int32_t LocalTeam() { return PlayerTeam(LocalPlayer()); }
 
+static inline bool ReadTransformPos(void* t, Vector3& outPos) {
+    if (!SaneUnityObject(t)) return false;
+    void* pInt = Fn(Offsets::table.Transform_INTERNAL_get_pos);
+    if (pInt) {
+        ((TransformInternalGetPos_t)pInt)(t, &outPos, nullptr);
+    } else {
+        void* pGetP = Fn(Offsets::table.Transform_get_position);
+        if (!pGetP) return false;
+        outPos = ((InstGetVec3_t)pGetP)(t, nullptr);
+    }
+    return std::isfinite(outPos.x) && std::isfinite(outPos.y) && std::isfinite(outPos.z);
+}
+
 Vector3 PlayerPosition(void* player) {
     if (!Ready() || !SaneUnityObject(player)) return {0, 0, 0};
-    void* pGetT = Fn(Offsets::table.Component_get_transform);
-    void* pGetP = Fn(Offsets::table.Transform_get_position);
-    if (!pGetT || !pGetP) return {0, 0, 0};
-    void* t = ((InstGetObj_t)pGetT)(player, nullptr);
-    if (!SaneUnityObject(t)) return {0, 0, 0};
-    return ((InstGetVec3_t)pGetP)(t, nullptr);
+    CachedPawn& entry = GetCachedPawn(player);
+    if (!SaneUnityObject(entry.rootTransform)) {
+        void* pGetT = Fn(Offsets::table.Component_get_transform);
+        if (!pGetT) return {0, 0, 0};
+        void* t = ((InstGetObj_t)pGetT)(player, nullptr);
+        if (!SaneUnityObject(t)) return {0, 0, 0};
+        entry.rootTransform = t;
+    }
+    Vector3 pos{};
+    if (ReadTransformPos(entry.rootTransform, pos)) return pos;
+    entry.rootTransform = nullptr;
+    return {0, 0, 0};
 }
 
 Vector3 PlayerHeadPosition(void* player) {
     if (!Ready() || !SaneUnityObject(player)) return {0, 0, 0};
-    void* fn = Fn(Offsets::table.Pawn_get_HeadPosition);
-    if (!fn) return PlayerPosition(player);
-    Vector3 head = ((InstGetVec3_t)fn)(player, nullptr);
-    if (!std::isfinite(head.x) || !std::isfinite(head.y) || !std::isfinite(head.z) ||
-        (head.x == 0.f && head.y == 0.f && head.z == 0.f)) {
-        Vector3 pos = PlayerPosition(player);
-        return {pos.x, pos.y + 1.6f, pos.z};
+    void* headT = SafeRead<void*>(player, Offsets::table.Pawn_m_HeadBone);
+    if (!SaneUnityObject(headT)) {
+        headT = SafeRead<void*>(player, Offsets::table.Pawn_m_HeadTransform);
     }
-    return head;
+    Vector3 head{};
+    if (ReadTransformPos(headT, head) && !(head.x == 0.f && head.y == 0.f && head.z == 0.f)) {
+        return head;
+    }
+    void* fn = Fn(Offsets::table.Pawn_get_HeadPosition);
+    if (fn) {
+        head = ((InstGetVec3_t)fn)(player, nullptr);
+        if (std::isfinite(head.x) && std::isfinite(head.y) && std::isfinite(head.z) &&
+            !(head.x == 0.f && head.y == 0.f && head.z == 0.f)) {
+            return head;
+        }
+    }
+    Vector3 pos = PlayerPosition(player);
+    return {pos.x, pos.y + 1.6f, pos.z};
+}
+
+static int MatchBoneName(const std::string& raw) {
+    std::string lo;
+    lo.reserve(raw.size());
+    for (char c : raw) lo.push_back((char)std::tolower((unsigned char)c));
+
+    std::string s;
+    s.reserve(lo.size());
+    for (char c : lo) {
+        if (c != '_' && c != ' ' && c != '-') s.push_back(c);
+    }
+    if (s.empty()) return -1;
+
+    auto has = [&](const char* sub) { return s.find(sub) != std::string::npos; };
+    auto hasLo = [&](const char* sub) { return lo.find(sub) != std::string::npos; };
+
+    if (has("weapon") || has("gun") || has("ik") || has("grip") || has("hold") ||
+        has("roll") || has("twist") || has("socket") || has("helmet") ||
+        has("headset") || has("camera") || has("sight")) {
+        return -1;
+    }
+
+    if (has("head")) return BONE_HEAD;
+    if (has("neck")) return BONE_NECK;
+    if (has("pelvis") || has("hips")) return BONE_PELVIS;
+    if (has("spine2") || has("upperchest") || has("chest")) return BONE_CHEST;
+    if (has("spine1") || has("spine")) return BONE_CHEST;
+
+    bool isLeft  = has("left")  || hasLo("_l_") || hasLo(" l ") ||
+                   (lo.size() >= 2 && lo.compare(0, 2, "l_") == 0) ||
+                   has("bip01l") || has("bip001l") ||
+                   (s.size() >= 2 && s[0] == 'l' && (has("larm") || has("lforearm") || has("lhand") || has("lthigh") || has("lcalf") || has("lfoot") || has("lleg")));
+    bool isRight = has("right") || hasLo("_r_") || hasLo(" r ") ||
+                   (lo.size() >= 2 && lo.compare(0, 2, "r_") == 0) ||
+                   has("bip01r") || has("bip001r") ||
+                   (s.size() >= 2 && s[0] == 'r' && (has("rarm") || has("rforearm") || has("rhand") || has("rthigh") || has("rcalf") || has("rfoot") || has("rleg")));
+
+    if (isLeft) {
+        if (has("forearm") || has("lowerarm") || has("elbow")) return BONE_L_ELBOW;
+        if (has("hand") || has("wrist")) return BONE_L_HAND;
+        if (has("upperarm") || has("arm") || has("shoulder")) return BONE_L_SHOULDER;
+        if (has("thigh") || has("upleg") || has("upperleg")) return BONE_L_THIGH;
+        if (has("calf") || has("lowerleg") || has("shin") || has("knee") || has("leg")) return BONE_L_KNEE;
+        if (has("foot") || has("ankle")) return BONE_L_FOOT;
+    }
+    if (isRight) {
+        if (has("forearm") || has("lowerarm") || has("elbow")) return BONE_R_ELBOW;
+        if (has("hand") || has("wrist")) return BONE_R_HAND;
+        if (has("upperarm") || has("arm") || has("shoulder")) return BONE_R_SHOULDER;
+        if (has("thigh") || has("upleg") || has("upperleg")) return BONE_R_THIGH;
+        if (has("calf") || has("lowerleg") || has("shin") || has("knee") || has("leg")) return BONE_R_KNEE;
+        if (has("foot") || has("ankle")) return BONE_R_FOOT;
+    }
+    return -1;
+}
+
+static void ResolveSkeletonBones(void* player, CachedPawn& entry) {
+    entry.bonesResolved = true;
+
+    void* headT = SafeRead<void*>(player, Offsets::table.Pawn_m_HeadBone);
+    if (!SaneUnityObject(headT)) headT = SafeRead<void*>(player, Offsets::table.Pawn_m_HeadTransform);
+    if (SaneUnityObject(headT)) entry.bones[BONE_HEAD] = headT;
+
+    // 1) Fast pure-memory read of AttackableTarget.m_AvatarColliderList
+    void* avList = SafeRead<void*>(player, Offsets::table.AT_m_AvatarColliderList);
+    if (SanePointer(avList)) {
+        void* items = SafeRead<void*>(avList, Offsets::table.List_items_offset);
+        int32_t sz  = SafeRead<int32_t>(avList, Offsets::table.List_size_offset);
+        if (SanePointer(items) && sz > 0 && sz <= 64) {
+            for (int32_t i = 0; i < sz; ++i) {
+                void* ac = SafeRead<void*>((void*)((uintptr_t)items + Offsets::table.Array_data_offset + i * sizeof(void*)), 0);
+                if (!SanePointer(ac)) continue;
+                void* parentT = SafeRead<void*>(ac, 0x40);
+                if (!SaneUnityObject(parentT)) continue;
+                void* nameStr = SafeRead<void*>(ac, 0x48);
+                char nb[64] = {};
+                if (ReadIl2CppStringUtf8(nameStr, nb, sizeof(nb))) {
+                    int b = MatchBoneName(nb);
+                    if (b >= 0 && !entry.bones[b]) entry.bones[b] = parentT;
+                }
+            }
+        }
+    }
+
+    // 2) Try PlayableAnimator (HumanBodyBones) if available
+    void* animComp = SafeRead<void*>(player, Offsets::table.Pawn_m_AnimationComponent);
+    void* animator = SanePointer(animComp) ? SafeRead<void*>(animComp, Offsets::table.AC_m_PlayableAnimator) : nullptr;
+    void* pGetBone = Fn(Offsets::table.Animator_GetBoneInternal);
+    if (SaneUnityObject(animator) && pGetBone) {
+        static const struct { int id; int human; } kMap[] = {
+            { BONE_HEAD, 10 }, { BONE_NECK, 9 }, { BONE_CHEST, 8 }, { BONE_PELVIS, 0 },
+            { BONE_L_SHOULDER, 13 }, { BONE_L_ELBOW, 15 }, { BONE_L_HAND, 17 },
+            { BONE_R_SHOULDER, 14 }, { BONE_R_ELBOW, 16 }, { BONE_R_HAND, 18 },
+            { BONE_L_THIGH, 1 }, { BONE_L_KNEE, 3 }, { BONE_L_FOOT, 5 },
+            { BONE_R_THIGH, 2 }, { BONE_R_KNEE, 4 }, { BONE_R_FOOT, 6 },
+        };
+        for (const auto& m : kMap) {
+            if (!entry.bones[m.id]) {
+                void* bt = ((AnimatorGetBone_t)pGetBone)(animator, m.human, nullptr);
+                if (SaneUnityObject(bt)) entry.bones[m.id] = bt;
+            }
+        }
+    }
+
+    // 3) If major bones still missing, BFS Pawn.m_Mesh / m_ModelRoot once
+    bool needWalk = !entry.bones[BONE_PELVIS] || !entry.bones[BONE_L_THIGH] ||
+                    !entry.bones[BONE_L_KNEE] || !entry.bones[BONE_L_SHOULDER];
+    void* rootT = SaneUnityObject(entry.meshPtr) ? entry.meshPtr : entry.rootTransform;
+    void* pChildCnt = Fn(Offsets::table.Transform_get_childCount);
+    void* pGetChild = Fn(Offsets::table.Transform_GetChild);
+    void* pGetName  = Fn(Offsets::table.Object_get_name);
+    if (needWalk && SaneUnityObject(rootT) && pChildCnt && pGetChild && pGetName) {
+        std::vector<void*> q;
+        q.reserve(128);
+        q.push_back(rootT);
+        for (size_t qi = 0; qi < q.size() && q.size() < 128; ++qi) {
+            void* t = q[qi];
+            void* nameStr = ((InstGetObj_t)pGetName)(t, nullptr);
+            char nb[64] = {};
+            if (ReadIl2CppStringUtf8(nameStr, nb, sizeof(nb))) {
+                int b = MatchBoneName(nb);
+                if (b >= 0 && !entry.bones[b]) entry.bones[b] = t;
+            }
+            int32_t cnt = ((InstGetI32_t)pChildCnt)(t, nullptr);
+            if (cnt < 0 || cnt > 64) continue;
+            for (int32_t c = 0; c < cnt && q.size() < 128; ++c) {
+                void* ch = ((TransformGetChild_t)pGetChild)(t, c, nullptr);
+                if (SaneUnityObject(ch)) q.push_back(ch);
+            }
+        }
+    }
+}
+
+int PlayerSkeleton(void* player, Vector3 outWorld[BONE_COUNT], bool outValid[BONE_COUNT]) {
+    for (int i = 0; i < BONE_COUNT; ++i) outValid[i] = false;
+    if (!Ready() || !SaneUnityObject(player)) return 0;
+
+    CachedPawn& entry = GetCachedPawn(player);
+    if (!entry.bonesResolved) {
+        if (s_frameResolves >= 2) return 0;
+        s_frameResolves++;
+        ResolveSkeletonBones(player, entry);
+    }
+
+    Vector3 rootPos = PlayerPosition(player);
+    int validCount = 0;
+    for (int i = 0; i < BONE_COUNT; ++i) {
+        void* bt = entry.bones[i];
+        if (!bt) continue;
+        if (!SaneUnityObject(bt)) {
+            entry.bones[i] = nullptr;
+            continue;
+        }
+        Vector3 wp{};
+        if (!ReadTransformPos(bt, wp)) continue;
+        float dx = wp.x - rootPos.x;
+        float dy = wp.y - rootPos.y;
+        float dz = wp.z - rootPos.z;
+        if ((dx*dx + dy*dy + dz*dz) > 12.25f) continue; // > 3.5m sanity bound
+        outWorld[i] = wp;
+        outValid[i] = true;
+        validCount++;
+    }
+    return validCount;
 }
 
 float PlayerHealth(void* player) {
@@ -263,9 +634,22 @@ float PlayerMaxHealth(void* player) {
 
 int32_t PlayerTeam(void* player) {
     if (!Ready() || !SaneUnityObject(player)) return -1;
+    CachedPawn& entry = GetCachedPawn(player);
+    if (entry.hasTeam) return entry.teamId;
+
     void* fn = Fn(Offsets::table.Pawn_get_TeamId);
-    if (!fn) return -1;
-    return (int32_t)((InstGetU32_t)fn)(player, nullptr);
+    if (fn) {
+        entry.teamId = (int32_t)((InstGetU32_t)fn)(player, nullptr);
+        entry.hasTeam = true;
+        return entry.teamId;
+    }
+    void* info = SafeRead<void*>(player, Offsets::table.AT_m_AttackableInfo);
+    if (SanePointer(info)) {
+        entry.teamId = SafeRead<int32_t>(info, Offsets::table.ATI_m_Camp, -1);
+        entry.hasTeam = true;
+        return entry.teamId;
+    }
+    return -1;
 }
 
 bool PlayerIsDead(void* player) {
@@ -285,18 +669,31 @@ bool PlayerIsLocal(void* player) {
 
 NSString* PlayerName(void* player) {
     if (!Ready() || !SaneUnityObject(player)) return @"?";
-    void* fn = Fn(Offsets::table.Pawn_get_PlayerName);
-    if (!fn) return @"?";
-    void* strObj = ((InstGetObj_t)fn)(player, nullptr);
-    if (!SanePointer(strObj)) return @"?";
-    int32_t len = SafeRead<int32_t>(strObj, 0x10, 0);
-    if (len <= 0 || len > 64) return @"?";
-    char16_t buf[65] = {};
-    if (!KovaGM::ReadBytes((uintptr_t)strObj + 0x14, buf, (size_t)len * sizeof(char16_t))) {
-        return @"?";
+    CachedPawn& entry = GetCachedPawn(player);
+    if (entry.hasName) {
+        return [NSString stringWithUTF8String:entry.name] ?: @"?";
     }
-    NSString *s = [[NSString alloc] initWithCharacters:(const unichar*)buf length:(NSUInteger)len];
-    return (s && s.length > 0) ? s : @"?";
+
+    // Try pure-memory read from PlayerInfo.m_NickName first (zero IL2CPP calls)
+    if (SanePointer(entry.playerInfoPtr)) {
+        void* nickStr = SafeRead<void*>(entry.playerInfoPtr, Offsets::table.PI_m_NickName);
+        if (ReadIl2CppStringUtf8(nickStr, entry.name, sizeof(entry.name))) {
+            entry.hasName = true;
+            return [NSString stringWithUTF8String:entry.name] ?: @"?";
+        }
+    }
+
+    void* fn = Fn(Offsets::table.Pawn_get_PlayerName);
+    if (fn) {
+        void* strObj = ((InstGetObj_t)fn)(player, nullptr);
+        if (ReadIl2CppStringUtf8(strObj, entry.name, sizeof(entry.name))) {
+            entry.hasName = true;
+            return [NSString stringWithUTF8String:entry.name] ?: @"?";
+        }
+    }
+    std::snprintf(entry.name, sizeof(entry.name), "?");
+    entry.hasName = true;
+    return @"?";
 }
 
 int EnumerateOtherPlayers(void** outPlayers, int capacity) {
