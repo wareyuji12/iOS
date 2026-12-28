@@ -500,25 +500,12 @@ static int KovaRebindImport(const char* imageName, const char* symName,
 // ============================================================================
 static uint64_t sKovaLastTvMs = 0;
 
-static int Kova_gettimeofday_antiabort(struct timeval* tv, void* tz) {
-    gettimeofday_t real = KovaResolve_gettimeofday();
-    int r = real ? real(tv, tz) : gettimeofday(tv, tz);
-    if (r == 0 && tv) {
-        uint64_t nowMs = (uint64_t)tv->tv_sec * 1000ull + (uint64_t)tv->tv_usec / 1000ull;
-        if (sKovaLastTvMs != 0) {
-            uint64_t delta = nowMs - sKovaLastTvMs;
-            // Anort's abort threshold is around ~500 ms of accumulated delay.
-            // Clamp any single delta to 50 ms so the elapsed counter stays small.
-            if (delta > 50) {
-                uint64_t clamped = sKovaLastTvMs + 50;
-                tv->tv_sec  = clamped / 1000;
-                tv->tv_usec = (clamped % 1000) * 1000;
-                nowMs = clamped;
-            }
-        }
-        sKovaLastTvMs = nowMs;
-    }
-    return r;
+// Per kemhour: just return failure (-1). anort's crash-check code hits its
+// error path and skips the abort logic entirely — the game thinks "couldn't
+// read time, can't verify tamper, skip this round" instead of aborting.
+static int Kova_gettimeofday_antiabort(struct timeval* /*tv*/, void* /*tz*/) {
+    (void)sKovaLastTvMs;
+    return -1;
 }
 
 // Convenience: test if an image name is mapped.
@@ -546,17 +533,28 @@ static bool KovaIsImageMappedByName(const char* imageName) {
 // ============================================================================
 inline void InitializeProtection() {
     __atomic_store_n(&gKovaBypassActive, false, __ATOMIC_RELEASE);
+    (void)KovaResolve_gettimeofday();
     KovaComputeSelfRange();
-    NSLog(@"[sys][AC] InitializeProtection — NO-OP (anort hook removed to kill freeze)");
     NSLog(@"[sys][AC] self dylib range: 0x%lx + %zu bytes",
           (unsigned long)sKovaSelfBase, sKovaSelfSize);
-    __atomic_store_n(&gKovaBypassActive, true, __ATOMIC_RELEASE);
-    return;
 
-    // dead code kept so the symbols don't vanish — future targeted hook work
-    (void)KovaResolve_gettimeofday();
+    struct { const char* sym; void* stub; const char* tag; } kImports[] = {
+        { "_gettimeofday", (void*)Kova_gettimeofday_antiabort, "gettimeofday (return -1)" },
+    };
+    const int nImports = (int)(sizeof(kImports) / sizeof(kImports[0]));
+
     int totalSlots = 0;
     int imagesHit = 0;
+    for (int i = 0; i < nImports; i++) {
+        int n = KovaRebindImport("anort", kImports[i].sym, kImports[i].stub);
+        if (n > 0) {
+            totalSlots += n;
+            imagesHit++;
+            NSLog(@"[sys][OK]   anort %-28s %d slot(s)", kImports[i].tag, n);
+        } else {
+            NSLog(@"[sys][MISS] anort %-28s not bound", kImports[i].tag);
+        }
+    }
     __atomic_store_n(&gKovaHooksInstalled, imagesHit, __ATOMIC_RELEASE);
     __atomic_store_n(&gKovaPatchesApplied, totalSlots, __ATOMIC_RELEASE);
     bool active = (imagesHit >= 1);

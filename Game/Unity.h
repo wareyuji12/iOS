@@ -20,6 +20,11 @@ bool Init();
 // True once codm image + at least one IL2CPP symbol has been resolved.
 bool Ready();
 
+// Attach the calling thread to IL2CPP's domain. REQUIRED (per kemhour)
+// before any IL2CPP method call on a thread we didn't come from managed
+// code on — e.g., CADisplayLink's main thread. Idempotent per-thread.
+void ThreadAttach();
+
 // ---- IL2CPP class / field lookup helpers ----
 // Returns a class handle (void* to Il2CppClass) or NULL if not found.
 void* FindClass(const char* assemblyName, const char* nameSpace, const char* className);

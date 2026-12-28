@@ -2,6 +2,7 @@
 #include "Offsets.h"
 #include "KovaGameMemory.h"
 #import <Foundation/Foundation.h>
+#import <dlfcn.h>
 #include <cstring>
 #include <cmath>
 #include <atomic>
@@ -60,6 +61,36 @@ static void ThrottleLog(const char* tag, NSString *msg) {
     NSLog(@"[sys][Unity][%s] %@", tag, msg);
 }
 
+// IL2CPP thread attach — kemhour confirmed required. Resolve via dlsym at
+// runtime; CODM may or may not export these but Unity native-plugin surface
+// usually keeps them visible.
+typedef void* (*il2cpp_domain_get_t)();
+typedef void* (*il2cpp_thread_attach_t)(void*);
+static il2cpp_domain_get_t    s_domain_get = nullptr;
+static il2cpp_thread_attach_t s_thread_attach = nullptr;
+static thread_local bool s_tlsAttached = false;
+
+static void TryResolveIl2CppAttach() {
+    if (s_domain_get && s_thread_attach) return;
+    s_domain_get    = (il2cpp_domain_get_t)dlsym(RTLD_DEFAULT, "il2cpp_domain_get");
+    s_thread_attach = (il2cpp_thread_attach_t)dlsym(RTLD_DEFAULT, "il2cpp_thread_attach");
+    NSLog(@"[sys][Unity] dlsym il2cpp_domain_get=%p  thread_attach=%p",
+          s_domain_get, s_thread_attach);
+}
+
+// Public: call before any IL2CPP method invoke on the current thread.
+// Idempotent (TLS flag) so it only pays dlsym + attach once per thread.
+void ThreadAttach() {
+    if (s_tlsAttached) return;
+    TryResolveIl2CppAttach();
+    if (!s_domain_get || !s_thread_attach) return;
+    void* dom = s_domain_get();
+    if (!dom) return;
+    s_thread_attach(dom);
+    s_tlsAttached = true;
+    NSLog(@"[sys][Unity] il2cpp_thread_attach OK on thread");
+}
+
 bool Init() {
     if (s_initCalled.load()) return s_ready.load();
     s_initCalled.store(true);
@@ -67,8 +98,9 @@ bool Init() {
     bool ok = (KovaGM::CodmBase() != 0);
     s_ready.store(ok);
     s_startTime = NowMs();
-    NSLog(@"[sys][Unity] Init — ready=%d codmBase=0x%lx",
-          ok, (unsigned long)KovaGM::CodmBase());
+    TryResolveIl2CppAttach();
+    NSLog(@"[sys][Unity] Init — ready=%d codmBase=0x%lx attachSym=%d",
+          ok, (unsigned long)KovaGM::CodmBase(), s_thread_attach != nullptr);
     if (!ok) s_initCalled.store(false);
     return ok;
 }

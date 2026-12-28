@@ -25,6 +25,7 @@
 #include <vector>
 #include "../Game/ESP.h"
 #include "../Game/Aimbot.h"
+#include "../Game/Unity.h"
 #include "../Hacks/Hacks.h"
 
 // Vector2 shape matches kemhour's draw-method types
@@ -223,6 +224,10 @@ static inline UIColor* UnpackColor(uint32_t rgba) {
         return;
     }
     lastEnum = now;
+
+    // Attach this thread to IL2CPP before ANY game call (kemhour: required).
+    // Idempotent per-thread so it's a no-op after the first call.
+    Unity::ThreadAttach();
 
     // Pick aim target (same tick)
     Aimbot::Tick((float)sz.width, (float)sz.height);
