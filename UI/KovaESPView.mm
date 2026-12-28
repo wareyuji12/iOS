@@ -202,7 +202,7 @@ static inline UIColor* UnpackColor(uint32_t rgba) {
     // IL2CPP call this frame. CADisplayLink keeps firing (cheap no-op).
     const bool anyActive = Hacks::state.esp || Hacks::state.aimbot;
     if (!anyActive) {
-        if (_strokeLayer.path) _strokeLayer.path = nil;
+        if (_shapeLayer.path) _shapeLayer.path = nil;
         if (!_fovLayer.hidden) _fovLayer.hidden = YES;
         [self parkRestOfPools];
         _textUsed = 0; _healthUsed = 0;
