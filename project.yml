@@ -28,6 +28,9 @@ targets:
       - path: UI
         excludes:
           - "*.h"
+      - path: Hook
+        excludes:
+          - "*.h"
       - path: Bypass.h
         buildPhase: none
       - path: KovaCrashLog.h
@@ -62,6 +65,12 @@ targets:
         buildPhase: none
       - path: UI/KovaSecureContainer.h
         buildPhase: none
+      - path: Hook/hook.h
+        buildPhase: none
+      - path: Hook/fishhook.h
+        buildPhase: none
+      - path: Hook/mach_excServer.h
+        buildPhase: none
 
     settings:
       ARCHS: arm64
@@ -79,6 +88,7 @@ targets:
         - $(SRCROOT)
         - $(SRCROOT)/UI
         - $(SRCROOT)/Game
+        - $(SRCROOT)/Hook
         - $(inherited)
       OTHER_CFLAGS:
         - -Wno-deprecated-declarations

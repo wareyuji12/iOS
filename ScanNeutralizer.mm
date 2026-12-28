@@ -1,5 +1,5 @@
 #include "ScanNeutralizer.h"
-#include "KittyMemory/KittyMemory.h"
+#include "Hook/hook.h"
 #import <Foundation/Foundation.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -47,19 +47,6 @@ static bool SN_DelayedFalse4(void* v) {
     return !g_delayElapsed.load();
 }
 
-// ── arm64 inline hook via KittyMemory ───────────────────────────────
-
-static bool SN_PatchFunction(void* target, void* replacement) {
-    // LDR X16, [PC+8]; BR X16; .quad <replacement>
-    uint8_t patch[16];
-    const uint32_t ldr_x16  = 0x58000050;  // LDR X16, #8
-    const uint32_t br_x16   = 0xD61F0200;  // BR X16
-    memcpy(&patch[0], &ldr_x16, 4);
-    memcpy(&patch[4], &br_x16, 4);
-    memcpy(&patch[8], &replacement, 8);
-    return KittyMemory::memWrite(target, patch, sizeof(patch));
-}
-
 // ── Resolve slide + offset ──────────────────────────────────────────
 
 static uintptr_t SN_AbsoluteAddress(const char* image, uintptr_t offset) {
@@ -83,7 +70,7 @@ struct SNHookSpec {
 };
 
 static bool SN_InstallHooks(void) {
-    if (g_installedCount.load() >= 6) return true;
+    if (g_installedCount.load() == 6) return true;
     if (g_installing.test_and_set()) return false;
 
     const SNHookSpec specs[] = {
@@ -95,30 +82,35 @@ static bool SN_InstallHooks(void) {
         { kSN_Anort, kSN_Offset5, (void*)&SN_ReturnFalse5  },
     };
 
+    void* targets[6] = {};
+    void* replacements[6] = {};
     int count = 0;
+
     for (const auto& spec : specs) {
-        if (!spec.image || spec.offset == 0) continue;
+        if (!spec.image || spec.offset == 0 || count >= 6) continue;
 
         uintptr_t target = SN_AbsoluteAddress(spec.image, spec.offset);
         if (target == 0) continue;
 
-        if (SN_PatchFunction((void*)target, spec.replacement)) {
-            count++;
-            NSLog(@"[sys][SN] hooked %s+0x%lx → stub",
-                  spec.image, (unsigned long)spec.offset);
+        targets[count] = (void*)target;
+        replacements[count] = spec.replacement;
+        ++count;
+    }
+
+    bool installed = count == g_installedCount.load();
+
+    if (count > g_installedCount.load()) {
+        installed = hook(targets, replacements, count);
+        if (installed) {
+            g_installedCount.store(count);
+            NSLog(@"[sys][SN] hook() installed %d HW breakpoints", count);
         } else {
-            NSLog(@"[sys][SN] FAILED %s+0x%lx",
-                  spec.image, (unsigned long)spec.offset);
+            NSLog(@"[sys][SN] hook() failed for %d targets", count);
         }
     }
 
-    int prev = g_installedCount.load();
-    if (count > prev) g_installedCount.store(count);
     g_installing.clear();
-
-    NSLog(@"[sys][SN] installed %d hooks (total %d)",
-          count, g_installedCount.load());
-    return count > 0;
+    return installed;
 }
 
 // ── dyld callback (catches late-loaded anogs/anort) ─────────────────

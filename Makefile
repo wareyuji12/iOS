@@ -26,14 +26,17 @@ KovaHax_FILES = Tweak.xm \
 	UI/KovaOverlay.mm \
 	UI/KovaMenu.mm \
 	UI/KovaESPView.mm \
-	UI/KovaSecureContainer.mm
+	UI/KovaSecureContainer.mm \
+	Hook/hook.c \
+	Hook/fishhook.c \
+	Hook/mach_excServer.c
 
 KovaHax_CFLAGS  = -fobjc-arc -fno-modules -Wno-deprecated-declarations \
                   -Wno-unused-const-variable -Wno-unused-variable -Wno-unused-function \
-                  -I. -IUI -IGame -DKOVA_SAFE_MODE=0
+                  -I. -IUI -IGame -IHook -DKOVA_SAFE_MODE=0
 KovaHax_CCFLAGS = -std=c++17 -fobjc-arc -fno-modules -Wno-deprecated-declarations \
                   -Wno-unused-const-variable -Wno-unused-variable -Wno-unused-function \
-                  -I. -IUI -IGame -DKOVA_SAFE_MODE=0
+                  -I. -IUI -IGame -IHook -DKOVA_SAFE_MODE=0
 KovaHax_OBJCFLAGS  = $(KovaHax_CFLAGS)
 KovaHax_OBJCCFLAGS = $(KovaHax_CCFLAGS)
 KovaHax_FRAMEWORKS = UIKit Foundation QuartzCore CoreGraphics CoreText
