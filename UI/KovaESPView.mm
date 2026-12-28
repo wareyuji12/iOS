@@ -120,8 +120,26 @@ struct KovaVec2 { float x, y; };
 - (void)start {
     if (_displayLink) return;
     _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
-    _displayLink.preferredFramesPerSecond = 30;
+    _displayLink.preferredFramesPerSecond = 15;
     [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+
+    NSOperationQueue *mq = NSOperationQueue.mainQueue;
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserverForName:UIApplicationDidEnterBackgroundNotification
+                    object:nil queue:mq usingBlock:^(NSNotification *n){
+        (void)n;
+        self->_displayLink.paused = YES;
+    }];
+    [nc addObserverForName:UIApplicationWillEnterForegroundNotification
+                    object:nil queue:mq usingBlock:^(NSNotification *n){
+        (void)n;
+        self->_displayLink.paused = NO;
+    }];
+    [nc addObserverForName:UIApplicationDidBecomeActiveNotification
+                    object:nil queue:mq usingBlock:^(NSNotification *n){
+        (void)n;
+        self->_displayLink.paused = NO;
+    }];
 }
 
 - (void)stop {
@@ -270,7 +288,12 @@ static CGMutablePathRef GetFillBatchPath(std::vector<FillBatch>& batches, uint32
     Unity::ThreadAttach();
 
     if (Hacks::state.esp) {
-        ESP::Collect(_prims, (float)sz.width, (float)sz.height);
+        static CFTimeInterval lastEnum = 0;
+        CFTimeInterval now = CACurrentMediaTime();
+        if (now - lastEnum >= 0.5) {
+            lastEnum = now;
+            ESP::Collect(_prims, (float)sz.width, (float)sz.height);
+        }
     } else {
         _prims.clear();
     }

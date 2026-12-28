@@ -416,8 +416,9 @@ static int Kova_gettimeofday_antiabort(struct timeval* , void* ) {
     return -1;
 }
 
-static void* Kova_memset_hook(void* dest, int , size_t ) {
-    return dest;
+static void* Kova_memset_hook(void* dest, int val, size_t n) {
+    memset_t real = KovaResolve_memset();
+    return real ? real(dest, val, n) : memset(dest, val, n);
 }
 
 static bool KovaIsImageMappedByName(const char* imageName) {
