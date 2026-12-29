@@ -37,6 +37,8 @@ static void ResolveHardcoded() {
     table.Pawn_get_PlayerName         = 0x1A5B8E0;
     table.Pawn_get_IsBot              = 0x1A5B974;
     table.Pawn_SetAimRotation         = 0x1A6C714;
+    table.Pawn_get_CurrentWeapon      = 0x1A2C658;
+    table.Weapon_get_CurrentFireComponent = 0x2060550;
 
     table.AT_get_IsAlive              = 0x242087C;
     table.ATI_get_Health              = 0x24246BC;

@@ -515,6 +515,64 @@ bool SetPawnAimRotation(void* pawn, Quaternion q) {
     return true;
 }
 
+// ─── Recoil kill ─────────────────────────────────────────────────────────
+
+typedef void* (*GetWeapon_t)(void* self, Il2CppMethodInfo*);
+typedef void* (*GetFireComp_t)(void* self, Il2CppMethodInfo*);
+
+// SaneUnityObject rejects non-UnityEngine.Object managed classes because they
+// have no m_CachedPtr at 0x10. WeaponFireComponent is a plain managed object,
+// so we check only the Il2CppClass* at offset 0.
+static inline bool SaneManagedObject(void* obj) {
+    if (!SanePointer(obj)) return false;
+    void* klass = SafeRead<void*>(obj, 0);
+    return SanePointer(klass);
+}
+
+// Read klass->name (Il2CppClass::name at 0x10 in Unity 2020 IL2CPP) and look
+// for a substring. Used to gate punch-angle writes to hitscan fire components
+// whose layout we actually know.
+static bool KlassNameHas(void* obj, const char* needle) {
+    if (!SaneManagedObject(obj)) return false;
+    void* klass = SafeRead<void*>(obj, 0);
+    const char* name = SafeRead<const char*>(klass, 0x10);
+    if (!SanePointer((void*)name)) return false;
+    char buf[64] = {};
+    if (!KovaGM::ReadBytes((uintptr_t)name, buf, sizeof(buf) - 1)) return false;
+    return std::strstr(buf, needle) != nullptr;
+}
+
+bool KillPawnRecoil(void* pawn) {
+    if (!SaneUnityObject(pawn)) return false;
+
+    void* getWeaponFn = Fn(Offsets::table.Pawn_get_CurrentWeapon);
+    void* getFireFn   = Fn(Offsets::table.Weapon_get_CurrentFireComponent);
+    if (!getWeaponFn || !getFireFn) return false;
+
+    void* weapon = ((GetWeapon_t)getWeaponFn)(pawn, nullptr);
+    if (!SaneUnityObject(weapon)) return false;
+
+    void* fire = ((GetFireComp_t)getFireFn)(weapon, nullptr);
+    if (!SaneManagedObject(fire)) return false;
+
+    // Only WeaponFireComponent_Instant (and its subclasses, e.g. _InstantDualWield)
+    // has the punch-angle cluster at 0x400–0x42C. Projectile / grenade fire
+    // components reuse those offsets for unrelated data, and clobbering them
+    // crashes or desyncs.
+    if (!KlassNameHas(fire, "Instant")) return false;
+
+    uintptr_t base = (uintptr_t)fire;
+    // All Vector2 (x = pitch, y = yaw). Zeroing them every tick stops any
+    // accumulated recoil from pushing the view and keeps new shots from
+    // adding fresh kick.
+    *((float*)(base + 0x400)) = 0.f;  *((float*)(base + 0x404)) = 0.f;  // m_BeforeRecoverPunchAngle
+    *((float*)(base + 0x408)) = 0.f;  *((float*)(base + 0x40C)) = 0.f;  // m_BeforeRecoverCoefPunchAngle
+    *((float*)(base + 0x410)) = 0.f;  *((float*)(base + 0x414)) = 0.f;  // m_PunchAngle
+    *((float*)(base + 0x418)) = 0.f;  *((float*)(base + 0x41C)) = 0.f;  // m_DeltaPunchAngle
+    *((float*)(base + 0x428)) = 0.f;  *((float*)(base + 0x42C)) = 0.f;  // m_CoefPunchAngle
+    return true;
+}
+
 static inline bool ReadTransformPos(void* t, Vector3& outPos) {
     if (!SaneUnityObject(t)) return false;
     void* pInt = Fn(Offsets::table.Transform_INTERNAL_get_pos);

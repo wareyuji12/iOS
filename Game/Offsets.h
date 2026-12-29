@@ -35,6 +35,8 @@ struct OffsetTable {
     uintptr_t Pawn_get_PlayerName            = 0x1A5B8E0;
     uintptr_t Pawn_get_IsBot                 = 0x1A5B974;
     uintptr_t Pawn_SetAimRotation            = 0x1A6C714;  // virtual, slot 294 — our aimbot entry point
+    uintptr_t Pawn_get_CurrentWeapon         = 0x1A2C658;  // Pawn.get_CurrentWeapon → Weapon*
+    uintptr_t Weapon_get_CurrentFireComponent = 0x2060550; // Weapon.get_CurrentFireComponent → WeaponFireComponent*
 
     uintptr_t AT_get_IsAlive                 = 0x242087C;
     uintptr_t ATI_get_Health                 = 0x24246BC;

@@ -80,4 +80,10 @@ Quaternion SlerpQuat(Quaternion a, Quaternion b, float t);
 // value). Returns identity if unavailable.
 Quaternion GetPawnAimRotation(void* pawn);
 
+// Zero the punch-angle cluster on the pawn's currently-active hitscan fire
+// component so firing doesn't kick the aim upward. Safely no-ops on
+// projectile / grenade / melee fire components whose layout differs.
+// Returns true when it zeroed something, false otherwise.
+bool KillPawnRecoil(void* pawn);
+
 }

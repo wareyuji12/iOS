@@ -95,6 +95,14 @@ void Tick(float screenWpt, float screenHpt) {
         if (d2 < bestScore2) { bestScore2 = d2; best = p; }
     }
 
+    // Kill punch-angle recoil on the local pawn's current fire component
+    // every tick while the aimbot is on. Without this, shooting an enemy
+    // kicks our locked view upward: the game adds m_PunchAngle on top of
+    // m_AimRotation, so even if our aim is dead-on the viewport drifts up.
+    // Done before ApplyAimTarget so a new shot's kick never lingers between
+    // the field write and the next frame.
+    Unity::KillPawnRecoil(local);
+
     if (!best) { s_skipReason = "no target"; return; }
 
     ApplyAimTarget(local, best);
