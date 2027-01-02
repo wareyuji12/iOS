@@ -923,15 +923,25 @@ bool IsVisible(Vector3 from, Vector3 to) {
 
     float dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
     float distSq = dx*dx + dy*dy + dz*dz;
-    if (distSq < 0.04f) return true;  // too close to raycast meaningfully
+    if (distSq < 0.25f) return true;  // under 0.5m — too close to raycast meaningfully
     float dist = sqrtf(distSq);
     float inv = 1.0f / dist;
     Vector3 dir = {dx * inv, dy * inv, dz * inv};
 
+    // Push origin 0.4m toward the target so we clear the shooter's own
+    // body collider (Physics.Raycast has no "ignore self" primitive here).
+    const float selfSkip = 0.4f;
+    Vector3 origin = { from.x + dir.x * selfSkip,
+                       from.y + dir.y * selfSkip,
+                       from.z + dir.z * selfSkip };
+    // 90% of remaining distance — stops before the target's own collider
+    // is crossed (otherwise every enemy would read as "blocked by itself").
+    float rayLen = (dist - selfSkip) * 0.90f;
+    if (rayLen <= 0.1f) return true;
+
     ThreadAttach();
-    // 95% of distance — stops before enemy's own collider counts as a hit.
-    bool hit = ((PhysicsRaycast3_t)fn)(from, dir, dist * 0.95f, nullptr);
-    return !hit;  // hit something before enemy = wall in the way
+    bool hit = ((PhysicsRaycast3_t)fn)(origin, dir, rayLen, nullptr);
+    return !hit;
 }
 
 }
