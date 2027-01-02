@@ -70,10 +70,15 @@ void Tick(float screenWpt, float screenHpt) {
     int n = Unity::EnumerateOtherPlayers(list, 64);
     if (n <= 0) { s_skipReason = "no players"; return; }
 
-    const float fov = FovRadius();
-    const float cx = screenWpt * 0.5f;
-    const float cy = screenHpt * 0.5f;
+    const float hitboxMul = (Hacks::state.hitboxEnabled && Hacks::state.hitboxScale > 0.f)
+                                ? Hacks::state.hitboxScale : 1.0f;
+    const float fov  = FovRadius() * hitboxMul;
+    const float cx   = screenWpt * 0.5f;
+    const float cy   = screenHpt * 0.5f;
     const float fov2 = fov * fov;
+
+    Unity::Vector3 localHead = Unity::PlayerHeadPosition(local);
+    const bool visCheck = Hacks::state.aimVisibleOnly && std::isfinite(localHead.x);
 
     void* best = nullptr;
     float bestScore2 = std::numeric_limits<float>::infinity();
@@ -92,6 +97,12 @@ void Tick(float screenWpt, float screenHpt) {
         float dy = target.y - cy;
         float d2 = dx * dx + dy * dy;
         if (d2 > fov2) continue;
+
+        if (visCheck) {
+            Unity::Vector3 ph = Unity::PlayerHeadPosition(p);
+            if (!Unity::IsVisible(localHead, ph)) continue;
+        }
+
         if (d2 < bestScore2) { bestScore2 = d2; best = p; }
     }
 

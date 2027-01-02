@@ -320,9 +320,10 @@ typedef NS_ENUM(NSInteger, KovaTab) {
 
         case KovaTabAim: {
             [self buildSection:@"Aim Assist" inParent:_content atY:y]; y += 20;
-            [self buildSwitch:@"Aim Assist" bind:&Hacks::state.aimbot      key:@"aim.master" into:_content atY:y]; y += 36;
-            [self buildSwitch:@"Hide FOV"   bind:&Hacks::state.hideFov     key:@"aim.hidefov" into:_content atY:y]; y += 36;
-            [self buildSwitch:@"Bullet Trk" bind:&Hacks::state.bulletTrack key:@"aim.btrack" into:_content atY:y]; y += 40;
+            [self buildSwitch:@"Aim Assist"   bind:&Hacks::state.aimbot         key:@"aim.master"  into:_content atY:y]; y += 36;
+            [self buildSwitch:@"Visible Only" bind:&Hacks::state.aimVisibleOnly key:@"aim.visible" into:_content atY:y]; y += 36;
+            [self buildSwitch:@"Hide FOV"     bind:&Hacks::state.hideFov        key:@"aim.hidefov" into:_content atY:y]; y += 36;
+            [self buildSwitch:@"Bullet Trk"   bind:&Hacks::state.bulletTrack    key:@"aim.btrack"  into:_content atY:y]; y += 40;
             [self buildSlider:@"FOV Radius"  min:20.f max:400.f bind:&Hacks::state.aimFov key:@"aim.fov"    into:_content atY:y]; y += 56;
             [self buildSlider:@"Smoothing %" min:0.f  max:100.f bind:&Hacks::state.aim    key:@"aim.smooth" into:_content atY:y]; y += 60;
         } break;
@@ -350,7 +351,13 @@ typedef NS_ENUM(NSInteger, KovaTab) {
 
         case KovaTabMisc: {
             [self buildSection:@"Overlay" inParent:_content atY:y]; y += 20;
-            [self buildSwitch:@"Watermark" bind:&Hacks::state.watermark key:@"misc.watermark" into:_content atY:y]; y += 36;
+            [self buildSwitch:@"Watermark" bind:&Hacks::state.watermark key:@"misc.watermark" into:_content atY:y]; y += 40;
+
+            [self buildSection:@"Gameplay" inParent:_content atY:y]; y += 20;
+            [self buildSwitch:@"Hitbox Expand" bind:&Hacks::state.hitboxEnabled    key:@"misc.hitbox"     into:_content atY:y]; y += 36;
+            [self buildSlider:@"Hitbox Scale"  min:1.0f max:3.0f bind:&Hacks::state.hitboxScale key:@"misc.hitboxscale" into:_content atY:y]; y += 60;
+            [self buildSwitch:@"Time Speed"    bind:&Hacks::state.timeSpeedEnabled key:@"misc.timespeed"  into:_content atY:y]; y += 36;
+            [self buildSlider:@"Time Mult"     min:0.5f max:1.5f bind:&Hacks::state.timeSpeed  key:@"misc.timemult"    into:_content atY:y]; y += 60;
         } break;
     }
     _content.contentSize = CGSizeMake(_content.bounds.size.width, y + 12);

@@ -899,4 +899,39 @@ int EnumerateOtherPlayers(void** outPlayers, int capacity) {
     return 0;
 }
 
+// ─── Time speed ──────────────────────────────────────────────────────────
+
+typedef void (*TimeSetScale_t)(float, Il2CppMethodInfo*);
+
+void SetTimeScale(float value) {
+    if (!std::isfinite(value)) return;
+    if (value < 0.1f) value = 0.1f;
+    if (value > 3.0f) value = 3.0f;
+    void* fn = Fn(Offsets::table.Time_set_timeScale);
+    if (!fn) return;
+    ThreadAttach();
+    ((TimeSetScale_t)fn)(value, nullptr);
+}
+
+// ─── Visibility (Physics.Raycast) ────────────────────────────────────────
+
+typedef bool (*PhysicsRaycast3_t)(Vector3, Vector3, float, Il2CppMethodInfo*);
+
+bool IsVisible(Vector3 from, Vector3 to) {
+    void* fn = Fn(Offsets::table.Physics_Raycast);
+    if (!fn) return true;  // fail-open
+
+    float dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+    float distSq = dx*dx + dy*dy + dz*dz;
+    if (distSq < 0.04f) return true;  // too close to raycast meaningfully
+    float dist = sqrtf(distSq);
+    float inv = 1.0f / dist;
+    Vector3 dir = {dx * inv, dy * inv, dz * inv};
+
+    ThreadAttach();
+    // 95% of distance — stops before enemy's own collider counts as a hit.
+    bool hit = ((PhysicsRaycast3_t)fn)(from, dir, dist * 0.95f, nullptr);
+    return !hit;  // hit something before enemy = wall in the way
+}
+
 }

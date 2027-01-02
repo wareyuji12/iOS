@@ -301,6 +301,8 @@ static CGMutablePathRef GetFillBatchPath(std::vector<FillBatch>& batches, uint32
     _screenW.store((float)sz.width, std::memory_order_relaxed);
     _screenH.store((float)sz.height, std::memory_order_relaxed);
 
+    Hacks::Tick();
+
     const bool showWm = Hacks::state.watermark;
     if (_watermarkView && _watermarkView.hidden == showWm) {
         _watermarkView.hidden = !showWm;

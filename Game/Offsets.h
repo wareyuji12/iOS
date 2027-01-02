@@ -24,6 +24,8 @@ struct OffsetTable {
     uintptr_t Transform_GetChild             = 0x9335060;
     uintptr_t Object_get_name                = 0x9303710;
     uintptr_t Animator_GetBoneInternal       = 0x92C6D78;
+    uintptr_t Time_set_timeScale             = 0x935BA44;
+    uintptr_t Physics_Raycast                = 0x93222F0;  // (origin, direction, maxDistance)
 
     uintptr_t GamePlay_get_Game              = 0x262A1E8;
     uintptr_t GamePlay_get_MatchGame         = 0x262A2BC;

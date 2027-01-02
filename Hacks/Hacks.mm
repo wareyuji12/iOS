@@ -1,4 +1,5 @@
 #include "Hacks.h"
+#include "../Game/Unity.h"
 #import <Foundation/Foundation.h>
 
 namespace Hacks {
@@ -9,5 +10,12 @@ namespace Hacks {
     }
 
     void Tick() {
+        if (state.timeSpeedEnabled) {
+            Unity::SetTimeScale(state.timeSpeed);
+        } else {
+            static bool wasOn = false;
+            if (wasOn) { Unity::SetTimeScale(1.0f); wasOn = false; }
+            wasOn = state.timeSpeedEnabled;
+        }
     }
 }

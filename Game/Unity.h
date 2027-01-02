@@ -86,4 +86,11 @@ Quaternion GetPawnAimRotation(void* pawn);
 // Returns true when it zeroed something, false otherwise.
 bool KillPawnRecoil(void* pawn);
 
+void SetTimeScale(float value);
+
+// True if the straight line from `from` to `to` is unobstructed by any
+// Unity collider (i.e. enemy is visible). Falls back to true when the
+// Physics.Raycast offset hasn't resolved yet.
+bool IsVisible(Vector3 from, Vector3 to);
+
 }

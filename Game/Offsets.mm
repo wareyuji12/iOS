@@ -26,6 +26,8 @@ static void ResolveHardcoded() {
     table.Transform_GetChild          = 0x9335060;
     table.Object_get_name             = 0x9303710;
     table.Animator_GetBoneInternal    = 0x92C6D78;
+    table.Time_set_timeScale          = 0x935BA44;
+    table.Physics_Raycast             = 0x93222F0;
 
     table.GamePlay_get_Game           = 0x262A1E8;
     table.GamePlay_get_MatchGame      = 0x262A2BC;
