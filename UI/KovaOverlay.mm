@@ -87,6 +87,23 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
     tap3.delaysTouchesEnded      = NO;
     tap3.delegate                = self;
     [view addGestureRecognizer:tap3];
+
+    // Two-finger swipe right → show menu, swipe left → hide menu
+    UISwipeGestureRecognizer *swipeR = [[UISwipeGestureRecognizer alloc]
+        initWithTarget:self action:@selector(onTwoFingerSwipeShow:)];
+    swipeR.direction              = UISwipeGestureRecognizerDirectionRight;
+    swipeR.numberOfTouchesRequired = 2;
+    swipeR.cancelsTouchesInView    = NO;
+    swipeR.delegate                = self;
+    [view addGestureRecognizer:swipeR];
+
+    UISwipeGestureRecognizer *swipeL = [[UISwipeGestureRecognizer alloc]
+        initWithTarget:self action:@selector(onTwoFingerSwipeHide:)];
+    swipeL.direction              = UISwipeGestureRecognizerDirectionLeft;
+    swipeL.numberOfTouchesRequired = 2;
+    swipeL.cancelsTouchesInView    = NO;
+    swipeL.delegate                = self;
+    [view addGestureRecognizer:swipeL];
 }
 
 - (void)attachTapToGameWindows {
@@ -189,6 +206,22 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
     if (now - _lastToggleTime < 0.25) return;
     _lastToggleTime = now;
     [[KovaMenu shared] toggle];
+}
+
+- (void)onTwoFingerSwipeShow:(UISwipeGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateEnded) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - _lastToggleTime < 0.25) return;
+    _lastToggleTime = now;
+    [[KovaMenu shared] show];
+}
+
+- (void)onTwoFingerSwipeHide:(UISwipeGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateEnded) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - _lastToggleTime < 0.25) return;
+    _lastToggleTime = now;
+    [[KovaMenu shared] hide];
 }
 
 - (void)show   { _visible = YES; _window.hidden = NO; }

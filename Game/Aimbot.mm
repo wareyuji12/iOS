@@ -5,20 +5,50 @@
 #include <cmath>
 #include <limits>
 #include <algorithm>
+#include <cstdlib>
 
 namespace Aimbot {
 
 static const char* s_skipReason = "idle";
 
+// aimTarget: 0=Head 1=Chest 2=Legs 3=Random
+static Unity::Vector3 ResolveBoneTarget(void* pawn, int choice) {
+    Unity::Vector3 head = Unity::PlayerHeadPosition(pawn);
+    Unity::Vector3 feet = Unity::PlayerPosition(pawn);
+    if (choice == 3) {
+        choice = rand() % 3;  // random among the 3 zones
+    }
+    switch (choice) {
+        case 1: {  // chest — midway between head and feet, biased 35% down from head
+            Unity::Vector3 c = {
+                feet.x,
+                feet.y + (head.y - feet.y) * 0.65f,
+                feet.z
+            };
+            return c;
+        }
+        case 2: {  // legs — ~25% up from feet
+            Unity::Vector3 l = {
+                feet.x,
+                feet.y + (head.y - feet.y) * 0.25f,
+                feet.z
+            };
+            return l;
+        }
+        case 0:
+        default:
+            return head;
+    }
+}
+
 // Snap the local pawn's aim toward the target. We use the local pawn's head
 // position as the eye reference (CODM's FPS camera rides the head bone) and
-// aim at the target's head. Hacks::state.aimStrength is a 0–100 slider; 100
-// is a direct snap, lower values slerp from the current aim toward the goal.
+// aim at the chosen bone (head/chest/legs/random).
 static void ApplyAimTarget(void* localPawn, void* targetPawn) {
     if (!localPawn || !targetPawn) return;
 
     Unity::Vector3 eye    = Unity::PlayerHeadPosition(localPawn);
-    Unity::Vector3 target = Unity::PlayerHeadPosition(targetPawn);
+    Unity::Vector3 target = ResolveBoneTarget(targetPawn, Hacks::state.aimTarget);
     if (!std::isfinite(eye.x) || !std::isfinite(target.x)) return;
 
     Unity::Quaternion goal = Unity::LookRotationYawPitch(eye, target);

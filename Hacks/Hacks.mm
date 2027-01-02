@@ -10,12 +10,13 @@ namespace Hacks {
     }
 
     void Tick() {
+        static bool timeWasOn = false;
         if (state.timeSpeedEnabled) {
             Unity::SetTimeScale(state.timeSpeed);
-        } else {
-            static bool wasOn = false;
-            if (wasOn) { Unity::SetTimeScale(1.0f); wasOn = false; }
-            wasOn = state.timeSpeedEnabled;
+            timeWasOn = true;
+        } else if (timeWasOn) {
+            Unity::SetTimeScale(1.0f);  // restore on toggle-off
+            timeWasOn = false;
         }
     }
 }
