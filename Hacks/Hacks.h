@@ -28,7 +28,6 @@ struct State {
     bool  aimbot = false;
     bool  aimVisibleOnly = false;
     bool  aimNoRecoil = false;
-    bool  bulletTrack = false;
     bool  hideFov = false;
     int   aimTarget = 0;           // 0=Head 1=Chest 2=Legs 3=Random
     float aimFov = 150.f;

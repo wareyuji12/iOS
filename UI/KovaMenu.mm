@@ -535,12 +535,11 @@ static void LayoutCardInColumn(KovaCard *card, UIView *content, int col, CGFloat
 
     // Card: Core
     {
-        KovaCard *c = [[KovaCard alloc] initWithTitle:@"Core" frame:CGRectMake(0, 0, colW, 214)];
+        KovaCard *c = [[KovaCard alloc] initWithTitle:@"Core" frame:CGRectMake(0, 0, colW, 180)];
         [c addRow:[self switchTitle:@"Aimbot"        bind:&Hacks::state.aimbot]         height:32];
         [c addRow:[self switchTitle:@"Visible Only"  bind:&Hacks::state.aimVisibleOnly] height:32];
         [c addRow:[self switchTitle:@"No Recoil"     bind:&Hacks::state.aimNoRecoil]    height:32];
         [c addRow:[self switchTitle:@"Hide FOV Ring" bind:&Hacks::state.hideFov]        height:32];
-        [c addRow:[self switchTitle:@"Bullet Tracer" bind:&Hacks::state.bulletTrack]    height:32];
         LayoutCardInColumn(c, _contentArea, 0, colY, colW);
     }
 
