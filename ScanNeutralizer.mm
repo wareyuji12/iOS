@@ -16,12 +16,12 @@ static const char* const kSN_Anort = "anort";
 // ── Native image offsets (unslid) ───────────────────────────────────
 // 0 disables a hook. Only non-zero offsets are installed.
 
-static const uintptr_t kSN_Offset0 = 0x0;       // anogs #0: disabled
-static const uintptr_t kSN_Offset1 = 0x0;       // anogs #1: disabled
-static const uintptr_t kSN_Offset2 = 0x0;       // anogs #2: disabled
-static const uintptr_t kSN_Offset3 = 0x0;       // anogs #3: disabled
-static const uintptr_t kSN_Offset4 = 0x59F0;    // anort #4: scan listener
-static const uintptr_t kSN_Offset5 = 0x2CA38;   // anort #5: scan scheduler
+static const uintptr_t kSN_Offset0 = 0x14B66C;  // anogs: __DATA/__LINKEDIT CRC hasher
+static const uintptr_t kSN_Offset1 = 0x1BBD14;  // anogs: vm_region memory scanner
+static const uintptr_t kSN_Offset2 = 0x1F93FC;  // anogs: is-module-loaded checker
+static const uintptr_t kSN_Offset3 = 0x185A10;  // anogs: -[ScreenShot getBufFromImage:] (kills perma-ban evidence)
+static const uintptr_t kSN_Offset4 = 0x59F0;    // anort: scan listener
+static const uintptr_t kSN_Offset5 = 0x2CA38;   // anort: scan scheduler
 
 // ── Replacement stubs ───────────────────────────────────────────────
 
