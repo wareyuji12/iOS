@@ -78,16 +78,6 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
     if (!view || [_attachedViews containsObject:view]) return;
     [_attachedViews addObject:view];
 
-    UITapGestureRecognizer *tap3 = [[UITapGestureRecognizer alloc]
-        initWithTarget:self action:@selector(onThreeFingerTap:)];
-    tap3.numberOfTouchesRequired = 3;
-    tap3.numberOfTapsRequired    = 1;
-    tap3.cancelsTouchesInView    = NO;
-    tap3.delaysTouchesBegan      = NO;
-    tap3.delaysTouchesEnded      = NO;
-    tap3.delegate                = self;
-    [view addGestureRecognizer:tap3];
-
     // Two-finger swipe right → show menu, swipe left → hide menu
     UISwipeGestureRecognizer *swipeR = [[UISwipeGestureRecognizer alloc]
         initWithTarget:self action:@selector(onTwoFingerSwipeShow:)];
@@ -187,7 +177,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
     [nc addObserver:self selector:@selector(onWindowChanged:) name:UIWindowDidBecomeKeyNotification object:nil];
 
     _visible = YES;
-    NSLog(@"[sys][UI] overlay attached (3-finger tap toggle, menu open) scene=%@ size=%@",
+    NSLog(@"[sys][UI] overlay attached (2-finger swipe toggle, menu open) scene=%@ size=%@",
           scene, NSStringFromCGRect(frame));
 }
 
@@ -198,14 +188,6 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
     } else {
         [self attachTapToGameWindows];
     }
-}
-
-- (void)onThreeFingerTap:(UITapGestureRecognizer *)g {
-    if (g.state != UIGestureRecognizerStateEnded) return;
-    CFTimeInterval now = CACurrentMediaTime();
-    if (now - _lastToggleTime < 0.25) return;
-    _lastToggleTime = now;
-    [[KovaMenu shared] toggle];
 }
 
 - (void)onTwoFingerSwipeShow:(UISwipeGestureRecognizer *)g {
