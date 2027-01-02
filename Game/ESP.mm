@@ -57,6 +57,8 @@ struct PawnSlot {
     bool          valid;
     char          name[32];
     bool          hasName;
+    bool          visible;       // last raycast result (used when espVisibility on)
+    double        lastVisCheck;  // throttles raycast to 1 per ~0.5s per pawn
 };
 
 // Skeleton bone pairs — each entry draws a line between two bones when both
@@ -173,6 +175,25 @@ static void RefreshFields(int idx) {
             s.hasName = true;
         }
     }
+    // Visibility raycast — only when the visibility ESP is on, and only at
+    // 2Hz per slot. Since the field refresh cursor advances 1 slot per frame,
+    // we rate-limit to once per 0.5s per pawn to keep main-thread cost bounded.
+    if (Hacks::state.espVisibility && !s.dead) {
+        double now = CACurrentMediaTime();
+        if (now - s.lastVisCheck > 0.5) {
+            s.lastVisCheck = now;
+            void* local = Unity::LocalPlayer();
+            if (local) {
+                Unity::Vector3 lh = Unity::PlayerHeadPosition(local);
+                Unity::Vector3 eh = Unity::PlayerHeadPosition(s.ptr);
+                if (std::isfinite(lh.x) && std::isfinite(eh.x)) {
+                    s.visible = Unity::IsVisible(lh, eh);
+                }
+            }
+        }
+    } else {
+        s.visible = true;  // default: treat as visible when feature off
+    }
 }
 
 static void IncrementalUpdate(double now) {
@@ -215,10 +236,21 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
 
     if (s_pawnCount <= 0) { s_skipReason = "no pawns"; return; }
 
-    const uint32_t playerRed = Pack(255,  40,  40, 230);
-    const uint32_t botGreen  = Pack( 40, 230,  80, 220);
-    const uint32_t healthBg  = Pack(  0,   0,   0, 160);
+    // Sync max-distance limit from UI
+    s_maxDist = std::max(10.f, std::min(800.f, Hacks::state.espMaxDistance));
 
+    // Custom enemy color from UI (clamp to 0..1)
+    auto clamp01 = [](float v){ return std::max(0.f, std::min(1.f, v)); };
+    uint8_t cR = (uint8_t)(clamp01(Hacks::state.espColorR) * 255);
+    uint8_t cG = (uint8_t)(clamp01(Hacks::state.espColorG) * 255);
+    uint8_t cB = (uint8_t)(clamp01(Hacks::state.espColorB) * 255);
+    const uint32_t playerColor = Pack(cR, cG, cB, 230);
+    const uint32_t botGreen    = Pack( 40, 230,  80, 220);
+    const uint32_t healthBg    = Pack(  0,   0,   0, 160);
+    const uint32_t visGood     = Pack( 60, 230,  80, 230);  // green — visible
+    const uint32_t visBad      = Pack(200,  80,  80, 230);  // red — blocked
+
+    const float thick  = std::max(0.5f, std::min(6.f, Hacks::state.espThickness));
     const float maxDist2 = s_maxDist * s_maxDist;
     int drawn = 0;
     float sampleX = 0, sampleY = 0;
@@ -258,10 +290,21 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
         float boxW = boxH * 0.4f;
         float cx = (sFeet.x + sHead.x) * 0.5f;
 
-        uint32_t color = s.isBot ? botGreen : playerRed;
+        uint32_t color;
+        if (Hacks::state.espVisibility) {
+            color = s.visible ? visGood : visBad;
+        } else {
+            color = s.isBot ? botGreen : playerColor;
+        }
 
         if (Hacks::state.espBox) {
-            out.push_back(MakeBox(cx - boxW * 0.5f, sHead.y, boxW, boxH, color, 2.0f));
+            out.push_back(MakeBox(cx - boxW * 0.5f, sHead.y, boxW, boxH, color, thick));
+        }
+        if (Hacks::state.espHeadDot) {
+            float dotSize = std::max(3.f, boxW * 0.25f);
+            out.push_back(MakeFill(sHead.x - dotSize * 0.5f,
+                                    sHead.y - dotSize * 0.5f,
+                                    dotSize, dotSize, color));
         }
         if (Hacks::state.espHealth) {
             float hp = std::max(0.f, std::min(1.f, s.health / 100.f));
@@ -286,7 +329,7 @@ void Collect(std::vector<Prim>& out, float screenWpt, float screenHpt) {
         }
         if (Hacks::state.espLine) {
             out.push_back(MakeLine(screenWpt * 0.5f, screenHpt * 0.9f,
-                                    cx, (sFeet.y + sHead.y) * 0.5f, color, 1.4f));
+                                    cx, (sFeet.y + sHead.y) * 0.5f, color, thick * 0.75f));
         }
         if (Hacks::state.espSkeleton) {
             Unity::Vector3 boneW[Unity::BONE_COUNT];

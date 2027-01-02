@@ -158,8 +158,8 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
 
     KovaMenu *menu = [KovaMenu shared];
     CGSize bsz = secure.contentView.bounds.size;
-    CGFloat mw = std::min((CGFloat)560.0, bsz.width - 24.0);
-    CGFloat mh = std::min((CGFloat)340.0, bsz.height - 24.0);
+    CGFloat mw = std::min((CGFloat)720.0, bsz.width - 24.0);
+    CGFloat mh = std::min((CGFloat)460.0, bsz.height - 24.0);
     menu.frame = CGRectMake((bsz.width - mw) * 0.5, (bsz.height - mh) * 0.5, mw, mh);
     menu.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
                             UIViewAutoresizingFlexibleRightMargin |
